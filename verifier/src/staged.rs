@@ -10,7 +10,7 @@
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
 //! | next `16` | evaluates the periodic columns of the AIR at `zeta`, one point of the base-point table per step; the first also computes the weights |
-//! | next `16 + 1` | folds one section of the AIR constraints into the accumulator; the last step compares it with the quotient |
+//! | next `7` | folds a group of sections of the AIR constraints into the accumulator; the last step compares it with the quotient |
 //!
 //! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
 //! is the only one that touches the transcript: the later steps take its challenges from the
@@ -72,28 +72,20 @@ pub const PERIODIC_STEPS: usize = periodic::table_entries();
 /// A section is cheap or costly, and a step has the budget of a transaction, so the cheap
 /// sections share a step and the costly ones have a step to themselves.  The groups follow
 /// the measured cost of each section; the tests run every step under the limit.
-const AIR_PLAN: [(usize, usize); 15] = [
-    (0, 10),
-    (10, 11),
-    (11, 13),
-    (13, 14),
-    (14, 15),
-    (15, 16),
-    (16, 17),
-    (17, 18),
-    (18, 19),
-    (19, 20),
-    (20, 21),
-    (21, 23),
-    (23, 25),
-    (25, 27),
-    (27, 32),
+const AIR_PLAN: [(usize, usize); 7] = [
+    (0, 11),
+    (11, 14),
+    (14, 17),
+    (17, 20),
+    (20, 24),
+    (24, 28),
+    (28, 32),
 ];
 const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_SECTIONS);
 
-/// The steps of the AIR constraints: one for each group of sections, then the final
-/// comparison.
-pub const AIR_STEPS: usize = AIR_PLAN.len() + 1;
+/// The steps of the AIR constraints: one for each group of sections.  The last also compares
+/// the folded constraints with the quotient.
+pub const AIR_STEPS: usize = AIR_PLAN.len();
 /// All the steps this module runs.
 pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
 
@@ -607,8 +599,8 @@ fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<
     Ok(())
 }
 
-/// The last steps: folds the constraints of one section of the AIR into the accumulator, and
-/// then compares the accumulator with the quotient.
+/// The last steps: folds the constraints of a group of sections of the AIR into the
+/// accumulator, and in the last step compares the accumulator with the quotient.
 #[inline(never)]
 fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), Error> {
     let periodic = scratch::read_periodics(scratch)?;
@@ -625,11 +617,12 @@ fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), 
     } else {
         read_challenge(scratch, Slot::Accumulator)?
     };
-    let Some(&(first, end)) = AIR_PLAN.get(step) else {
-        return air::finish(&inputs, accumulator).map_err(|_| Error::Rejected);
-    };
+    let &(first, end) = AIR_PLAN.get(step).ok_or(Error::NoSuchStep)?;
     let accumulator =
         air::eval_sections(&inputs, accumulator, first..end).map_err(|_| Error::Malformed)?;
+    if step + 1 == AIR_PLAN.len() {
+        return air::finish(&inputs, accumulator).map_err(|_| Error::Rejected);
+    }
     write_challenge(scratch, Slot::Accumulator, &accumulator)
 }
 
