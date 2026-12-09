@@ -1,0 +1,26 @@
+[package]
+name = "solana-ed25519-pokos-interface"
+description = "Instructions, state and proof context of the Ed25519 POKOS proof program"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+
+[features]
+default = ["std"]
+# Off-chain helpers: instruction builders.  The program only unpacks.
+std = ["dep:solana-instruction"]
+
+[dependencies]
+bytemuck = { workspace = true }
+bytemuck_derive = { workspace = true }
+solana-address = { workspace = true, features = ["bytemuck", "decode"] }
+solana-instruction = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[package.metadata.solana]
+program-id = "6HSAon87h7LnQkpEVi4pYJdpkzvWZntE9c1gw8EG1NB2"

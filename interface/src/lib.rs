@@ -1,0 +1,42 @@
+#![no_std]
+
+//! The Ed25519 POKOS proof program.
+//!
+//! The program verifies the proof of knowledge of an Ed25519 seed that the
+//! [`ed25519-pokos`] crate produces: a Plonky3 STARK of more than 60 KB, which fits in
+//! neither one transaction nor one transaction's compute budget.  The program therefore
+//! works in the way the [`ZK ElGamal proof`] program does, with two additions for the size
+//! of the proof:
+//!
+//! 1. The proof is written, a chunk per transaction, into a *proof buffer* account.
+//! 2. Verification runs in *steps*, one transaction each.  A step does a bounded amount of
+//!    work and saves what the next step needs in the buffer.
+//!
+//! When the last step succeeds, the program stores the verified statement in a *context
+//! state* account, which other programs read as a receipt, exactly as they read the context
+//! state of the ZK ElGamal proof program.
+//!
+//! This crate holds the instruction types, the account layouts and the statement.  The
+//! processor is in the program crate, and the verifier it runs in the verifier crate.
+//!
+//! [`ed25519-pokos`]: https://github.com/anza-xyz/cryptography/tree/main/experimental/ed25519-pokos
+//! [`ZK ElGamal proof`]: https://github.com/solana-program/zk-elgamal-proof
+
+extern crate alloc;
+
+pub mod error;
+pub mod instruction;
+pub mod proof_data;
+pub mod state;
+
+use solana_address::Address;
+
+/// The address of the program.
+///
+/// This is a development address.  A deployment uses the address of its own program key.
+pub const ID: Address = Address::from_str_const("6HSAon87h7LnQkpEVi4pYJdpkzvWZntE9c1gw8EG1NB2");
+
+/// Returns `true` if `address` is the address of the program.
+pub fn check_id(address: &Address) -> bool {
+    address == &ID
+}
