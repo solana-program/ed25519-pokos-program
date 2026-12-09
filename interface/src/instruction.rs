@@ -259,6 +259,59 @@ mod builders {
         instruction(&ProofInstruction::Verify { step }, accounts)
     }
 
+    /// The Compute Budget program, which sets the limits of a transaction.
+    const COMPUTE_BUDGET_ID: Address =
+        Address::from_str_const("ComputeBudget111111111111111111111111111111");
+
+    /// A Compute Budget instruction with a `u32` argument, which is all that the steps need.
+    fn compute_budget(tag: u8, value: u32) -> Instruction {
+        let mut data = alloc::vec![tag];
+        data.extend_from_slice(&value.to_le_bytes());
+        Instruction {
+            program_id: COMPUTE_BUDGET_ID,
+            accounts: Vec::new(),
+            data,
+        }
+    }
+
+    /// The instructions of the transaction that runs `step`: the compute unit limit and the
+    /// heap size that a step needs, then the step itself.
+    ///
+    /// The last step needs the context state and its authority.  The buffer authority must
+    /// sign the transaction.
+    pub fn verify_step(
+        buffer: &Address,
+        buffer_authority: &Address,
+        step: u16,
+        context_state: Option<(&Address, &Address)>,
+    ) -> Vec<Instruction> {
+        alloc::vec![
+            compute_budget(2, STEP_COMPUTE_UNIT_LIMIT),
+            compute_budget(1, STEP_HEAP_BYTES),
+            verify(buffer, buffer_authority, step, context_state),
+        ]
+    }
+
+    /// The instructions of every verification transaction, in the order to send them.
+    pub fn verify_steps(
+        buffer: &Address,
+        buffer_authority: &Address,
+        context_state: &Address,
+        context_state_authority: &Address,
+    ) -> Vec<Vec<Instruction>> {
+        (0..VERIFY_STEPS)
+            .map(|step| {
+                let last = step + 1 == VERIFY_STEPS;
+                verify_step(
+                    buffer,
+                    buffer_authority,
+                    step,
+                    last.then_some((context_state, context_state_authority)),
+                )
+            })
+            .collect()
+    }
+
     /// The instruction that closes `buffer`.
     pub fn close_proof_buffer(
         buffer: &Address,
@@ -294,7 +347,8 @@ mod builders {
 
 #[cfg(feature = "std")]
 pub use builders::{
-    close_context_state, close_proof_buffer, initialize_proof_buffer, verify, write_proof,
+    close_context_state, close_proof_buffer, initialize_proof_buffer, verify, verify_step,
+    verify_steps, write_proof,
 };
 
 #[cfg(test)]
@@ -336,6 +390,36 @@ mod tests {
         assert_eq!(ProofInstruction::unpack(&[3, 1]), None);
         assert_eq!(ProofInstruction::unpack(&[1, 0, 0]), None);
         assert_eq!(ProofInstruction::unpack(&[2, 0, 0, 0]), None);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn every_step_asks_for_the_budget_it_needs() {
+        use solana_address::Address;
+
+        let [buffer, authority, state, state_authority] =
+            [1, 2, 3, 4].map(|i| Address::from([i; 32]));
+        let steps = verify_steps(&buffer, &authority, &state, &state_authority);
+        assert_eq!(steps.len(), usize::from(VERIFY_STEPS));
+        for (i, ixs) in steps.iter().enumerate() {
+            assert_eq!(ixs.len(), 3);
+            assert_eq!(ixs[0].data[0], 2);
+            assert_eq!(
+                u32::from_le_bytes(ixs[0].data[1..].try_into().unwrap()),
+                STEP_COMPUTE_UNIT_LIMIT
+            );
+            assert_eq!(ixs[1].data[0], 1);
+            assert_eq!(
+                u32::from_le_bytes(ixs[1].data[1..].try_into().unwrap()),
+                STEP_HEAP_BYTES
+            );
+            let last = i + 1 == steps.len();
+            assert_eq!(ixs[2].accounts.len(), if last { 4 } else { 2 });
+            assert_eq!(
+                ProofInstruction::unpack(&ixs[2].data),
+                Some(ProofInstruction::Verify { step: i as u16 })
+            );
+        }
     }
 
     #[test]
