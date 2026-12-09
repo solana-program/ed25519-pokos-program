@@ -237,12 +237,15 @@ pub fn read_row(
 }
 
 /// Saves the Lagrange weights of the trace rows.
-pub fn write_weights(scratch: &mut [u8], weights: &[Challenge]) -> Result<(), Error> {
+pub fn write_weights(scratch: &mut [u8], weights: &[[u32; 4]]) -> Result<(), Error> {
     if scratch.len() < LEN || weights.len() != ed25519_pokos_air::TRACE_ROWS {
         return Err(Error::Scratch);
     }
     for (i, weight) in weights.iter().enumerate() {
-        put_challenge(&mut scratch[WEIGHTS + i * CHALLENGE_LEN..], weight);
+        for (j, coefficient) in weight.iter().enumerate() {
+            let at = WEIGHTS + i * CHALLENGE_LEN + 4 * j;
+            scratch[at..at + 4].copy_from_slice(&coefficient.to_le_bytes());
+        }
     }
     Ok(())
 }
@@ -253,14 +256,6 @@ pub fn weight_bytes(scratch: &[u8]) -> Result<&[u8], Error> {
         .get(WEIGHTS..PERIODIC)
         .filter(|_| scratch.len() >= LEN)
         .ok_or(Error::Scratch)
-}
-
-/// Reads the saved weights back.
-pub fn read_weights(scratch: &[u8]) -> Result<Vec<Challenge>, Error> {
-    weight_bytes(scratch)?
-        .chunks(CHALLENGE_LEN)
-        .map(get_challenge)
-        .collect()
 }
 
 /// Saves the value of periodic column `column` at `zeta`.

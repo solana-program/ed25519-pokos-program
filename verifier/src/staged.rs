@@ -9,7 +9,7 @@
 //! | `1 ..= NUM_QUERIES` | for one query: reduces the opened rows, folds, and compares with the final polynomial |
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
-//! | next `2 + 16` | evaluates the periodic columns of the AIR at `zeta`: the weights, the sparse columns, then the table points one by one |
+//! | next `16` | evaluates the periodic columns of the AIR at `zeta`, one point of the base-point table per step; the first also computes the weights |
 //! | next `16 + 1` | folds one section of the AIR constraints into the accumulator; the last step compares it with the quotient |
 //!
 //! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
@@ -59,9 +59,9 @@ pub const ROUNDS: usize = 2;
 pub const PLAN_STEPS: usize = 3;
 /// The steps of the opening argument.
 pub const OPENING_STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUNDS;
-/// The steps that evaluate the periodic columns: the weights, the sparse columns, then one
-/// step for each point of the table.
-pub const PERIODIC_STEPS: usize = 2 + periodic::table_entries();
+/// The steps that evaluate the periodic columns: one for each point of the table, the first
+/// of which also computes the weights and the columns before the table.
+pub const PERIODIC_STEPS: usize = periodic::table_entries();
 /// The sections of the AIR that each step folds, in order: the first section of a step, and
 /// the one after its last.
 ///
@@ -561,30 +561,27 @@ fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(),
 /// The steps after the opening argument: evaluates the periodic columns at `zeta`.
 #[inline(never)]
 fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<(), Error> {
-    match step {
-        0 => {
-            let zeta = read_challenge(scratch, Slot::Zeta)?;
-            let config = setup_config(context);
-            let domain = <crate::config::Pcs as p3_commit::Pcs<Challenge, Challenger>>::
-                natural_domain_for_degree(config.pcs(), ed25519_pokos_air::TRACE_ROWS);
-            let weights = periodic::weights(domain.shift(), zeta).ok_or(Error::Rejected)?;
-            scratch::write_weights(scratch, &weights)
-        }
-        1 => {
-            let weights = scratch::read_weights(scratch)?;
-            for (column, value) in periodic::sparse_values(&weights).iter().enumerate() {
-                scratch::write_periodic(scratch, column, value)?;
-            }
-            Ok(())
-        }
-        s => {
-            let values = periodic::table_values(scratch::weight_bytes(scratch)?, s - 2);
-            for (column, value) in values {
-                scratch::write_periodic(scratch, column, &value)?;
-            }
-            Ok(())
+    if step == 0 {
+        // The first step also evaluates the columns before the table, with the weights it
+        // has just computed.
+        let zeta = read_challenge(scratch, Slot::Zeta)?;
+        let config = setup_config(context);
+        let domain = <crate::config::Pcs as p3_commit::Pcs<Challenge, Challenger>>::
+            natural_domain_for_degree(config.pcs(), ed25519_pokos_air::TRACE_ROWS);
+        let weights = periodic::weights(domain.shift(), zeta).ok_or(Error::Rejected)?;
+        scratch::write_weights(scratch, &weights)?;
+        for (column, value) in periodic::sparse_values(scratch::weight_bytes(scratch)?)
+            .iter()
+            .enumerate()
+        {
+            scratch::write_periodic(scratch, column, value)?;
         }
     }
+    let values = periodic::table_values(scratch::weight_bytes(scratch)?, step);
+    for (column, value) in values {
+        scratch::write_periodic(scratch, column, &value)?;
+    }
+    Ok(())
 }
 
 /// The last steps: folds the constraints of one section of the AIR into the accumulator, and

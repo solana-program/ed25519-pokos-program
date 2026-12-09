@@ -13,9 +13,10 @@ use ed25519_pokos_air::scalar_mul::{
     PHASE_Y_IN, STEP_ROWS, step_window, table_col,
 };
 use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT, WINDOW_ENTRIES};
-use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, TwoAdicField};
+use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField32, TwoAdicField};
 
 use crate::config::{Challenge, Val};
+use crate::raw;
 
 /// The periodic columns in the compact form of the prover crate's exporter.
 const DATA: &[u8] = include_bytes!("../data/periodic.bin");
@@ -35,55 +36,69 @@ fn parts() -> (&'static [u8], &'static [u8]) {
     DATA[4..].split_at(count * SPARSE_LEN)
 }
 
-/// The Lagrange weights `L_r(zeta)` of the trace domain `shift * <g>`, for every row `r`.
+/// The Lagrange weights `L_r(zeta)` of the trace domain `shift * <g>`, for every row `r`, as
+/// the four canonical coefficients each.
 ///
 /// `L_r(z) = x_r (z^n - s^n) / (n s^n (z - x_r))` for the point `x_r = s g^r`.  Returns
 /// `None` when `zeta` is on the domain.
-pub fn weights(shift: Val, zeta: Challenge) -> Option<Vec<Challenge>> {
+pub fn weights(shift: Val, zeta: Challenge) -> Option<Vec<[u32; 4]>> {
     let generator = Val::two_adic_generator(TRACE_ROWS.trailing_zeros() as usize);
     let n = Val::from_usize(TRACE_ROWS);
     let shift_n = shift.exp_u64(TRACE_ROWS as u64);
     let scale = (zeta.exp_u64(TRACE_ROWS as u64) - shift_n) * (n * shift_n).try_inverse()?;
+    let (scale, zeta_raw) = (raw::from_challenge(&scale), raw::from_challenge(&zeta));
 
+    // The rows' points `x_r`, and the denominators `zeta - x_r`.
     let mut points = Vec::with_capacity(TRACE_ROWS);
     let mut point = shift;
     for _ in 0..TRACE_ROWS {
-        points.push(point);
+        points.push(u64::from(point.as_canonical_u32()));
         point *= generator;
     }
+    let denominators: Vec<raw::Ext> = points
+        .iter()
+        .map(|&x| raw::sub(zeta_raw, [x, 0, 0, 0]))
+        .collect();
 
-    // One inversion for all the denominators `zeta - x_r`.
+    // One inversion for all the denominators, by the running product.
     let mut prefix = Vec::with_capacity(TRACE_ROWS);
-    let mut product = Challenge::ONE;
-    for &point in &points {
-        product *= zeta - point;
+    let mut product = [1, 0, 0, 0];
+    for &denominator in &denominators {
+        product = raw::mul(product, denominator);
         prefix.push(product);
     }
-    let mut inverse = product.try_inverse()?;
-    let mut weights = alloc::vec![Challenge::ZERO; TRACE_ROWS];
+    let mut inverse = raw::from_challenge(&raw::to_challenge(product).try_inverse()?);
+    let mut weights = alloc::vec![[0u32; 4]; TRACE_ROWS];
     for row in (0..TRACE_ROWS).rev() {
         let before = if row == 0 {
-            Challenge::ONE
+            [1, 0, 0, 0]
         } else {
             prefix[row - 1]
         };
-        weights[row] = scale * points[row] * inverse * before;
-        inverse *= zeta - points[row];
+        let weight = raw::mul(raw::mul_base(scale, points[row]), raw::mul(inverse, before));
+        weights[row] = weight.map(|coefficient| coefficient as u32);
+        inverse = raw::mul(inverse, denominators[row]);
     }
     Some(weights)
 }
 
 /// The values of the columns before the table at `zeta`, given the weights of the rows.
-pub fn sparse_values(weights: &[Challenge]) -> Vec<Challenge> {
-    let mut values = alloc::vec![Challenge::ZERO; SPARSE_COLUMNS];
+///
+/// `weights` holds the [`WEIGHT_LEN`] bytes of the weight of every row.
+pub fn sparse_values(weights: &[u8]) -> Vec<Challenge> {
+    let mut values = alloc::vec![[0u64; 4]; SPARSE_COLUMNS];
     let (sparse, _) = parts();
     for entry in sparse.as_chunks::<SPARSE_LEN>().0 {
         let column = u16::from_le_bytes([entry[0], entry[1]]) as usize;
         let row = u16::from_le_bytes([entry[2], entry[3]]) as usize;
-        let value = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
-        values[column] += weights[row] * Val::new(value);
+        let value = u64::from(u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]));
+        let weight = raw_weight(weights, row);
+        // Each product is below 2^62, and the sum is reduced after every term.
+        for (sum, weight) in values[column].iter_mut().zip(weight) {
+            *sum = (*sum + value * weight) % raw::P;
+        }
     }
-    values
+    values.into_iter().map(raw::to_challenge).collect()
 }
 
 /// The coefficients of a weight as integers.

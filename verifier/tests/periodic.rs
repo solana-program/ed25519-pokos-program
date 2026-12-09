@@ -4,9 +4,7 @@ use ed25519_pokos_air::scalar_mul::{
 };
 use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT, WINDOW_ENTRIES};
 use p3_commit::{PeriodicColumns, PolynomialSpace};
-use p3_field::{
-    BasedVectorSpace, PrimeCharacteristicRing, PrimeField32, extension::BinomialExtensionField,
-};
+use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, extension::BinomialExtensionField};
 use p3_koala_bear::KoalaBear;
 use p3_uni_stark::StarkGenericConfig;
 use solana_ed25519_pokos_verifier::config::{Challenge, Challenger, Val, setup_config};
@@ -67,19 +65,40 @@ fn periodic_values_match_plonky3() {
         .evaluate_periodic_columns_at(PeriodicColumns::new(&columns, TRACE_ROWS).unwrap(), zeta);
 
     let weights = periodic::weights(domain.shift(), zeta).unwrap();
-    let mut mine: Vec<Challenge> = periodic::sparse_values(&weights);
+    let raw: Vec<u8> = weights
+        .iter()
+        .flatten()
+        .flat_map(|coefficient| coefficient.to_le_bytes())
+        .collect();
+    let mut mine: Vec<Challenge> = periodic::sparse_values(&raw);
     mine.resize(PERIODIC_WIDTH, Challenge::ZERO);
-    let mut raw = Vec::new();
-    for w in &weights {
-        let coefficients: &[Val] = w.as_basis_coefficients_slice();
-        for c in coefficients {
-            raw.extend_from_slice(&c.as_canonical_u32().to_le_bytes());
-        }
-    }
     for entry in 0..periodic::table_entries() {
         for (col, value) in periodic::table_values(&raw, entry) {
             mine[col] = value;
         }
     }
     assert_eq!(mine, reference);
+}
+
+#[test]
+fn raw_extension_arithmetic_matches_plonky3() {
+    use solana_ed25519_pokos_verifier::raw;
+    let mut state = 0x1234_5678_u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % raw::P
+    };
+    for _ in 0..1000 {
+        let (a, b): (raw::Ext, raw::Ext) = (
+            core::array::from_fn(|_| next()),
+            core::array::from_fn(|_| next()),
+        );
+        let (ca, cb) = (raw::to_challenge(a), raw::to_challenge(b));
+        assert_eq!(raw::to_challenge(raw::mul(a, b)), ca * cb);
+        assert_eq!(raw::to_challenge(raw::add(a, b)), ca + cb);
+        assert_eq!(raw::to_challenge(raw::sub(a, b)), ca - cb);
+        assert_eq!(raw::from_challenge(&ca), a);
+    }
 }

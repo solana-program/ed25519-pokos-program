@@ -9,5 +9,6 @@ pub mod hash;
 pub mod opening;
 pub mod periodic;
 pub mod proof;
+pub mod raw;
 pub mod scratch;
 pub mod staged;
