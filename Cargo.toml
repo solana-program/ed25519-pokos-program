@@ -1,5 +1,5 @@
 [workspace]
-members = ["interface", "program", "verifier"]
+members = ["air", "interface", "program", "verifier"]
 resolver = "2"
 
 [workspace.package]
@@ -22,10 +22,8 @@ check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_arch, values("bpf")
 solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0", default-features = false }
 solana-ed25519-pokos-verifier = { path = "verifier", version = "0.1.0" }
 
-# The AIR and the prover live in the cryptography repository for now.
-# TODO: point these at the crates once the code moves into this repository.
-ed25519-pokos = { path = "../cryptography/experimental/ed25519-pokos" }
-ed25519-pokos-air = { path = "../cryptography/experimental/ed25519-pokos-air" }
+# The AIR is shared with the prover, which lives in the cryptography repository for now.
+ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 wincode = { version = "0.6.3", default-features = false, features = ["alloc", "derive"] }
 
