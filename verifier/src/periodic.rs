@@ -107,9 +107,6 @@ fn add_nibbles(sums: &mut [[u64; 4]], value: &[u8], weight: [u64; 4]) {
     let [w0, w1, w2, w3] = weight;
     for (byte, [first, second]) in value.iter().zip(sums.as_chunks_mut::<2>().0) {
         let (low, high) = (u64::from(byte & 0xf), u64::from(byte >> 4));
-        let [first, second] = pair else {
-            unreachable!()
-        };
         first[0] += low * w0;
         first[1] += low * w1;
         first[2] += low * w2;
