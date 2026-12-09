@@ -36,9 +36,19 @@ pub const STEP_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
 /// The heap each verification step needs, to be requested with `RequestHeapFrame`.
 pub const STEP_HEAP_BYTES: u32 = 256 * 1024;
 
+/// The largest transaction the network accepts: 4096 bytes, in the v1 transaction format
+/// (SIMD-0296, active on mainnet since epoch 1035).  A legacy transaction is limited to
+/// 1232 bytes, so the writes must be sent as v1 transactions, in base64.
+pub const MAX_TRANSACTION_SIZE: usize = 4096;
+
+/// What a `WriteProof` transaction takes besides the proof bytes, with room to spare: two
+/// signatures, the message header and limits, four account keys, the blockhash, the
+/// instruction header, the discriminator and the offset.
+pub const WRITE_OVERHEAD: usize = 2 * 64 + 16 + 4 * 32 + 32 + 16 + 5 + 100;
+
 /// The most proof bytes one [`ProofInstruction::WriteProof`] carries, so that the
-/// transaction fits in a packet with its signature, accounts and instruction header.
-pub const MAX_CHUNK_LEN: usize = 900;
+/// transaction fits in [`MAX_TRANSACTION_SIZE`].
+pub const MAX_CHUNK_LEN: usize = MAX_TRANSACTION_SIZE - WRITE_OVERHEAD;
 
 /// The instructions of the program.  The first byte of the instruction data is the
 /// discriminator.
@@ -303,7 +313,7 @@ mod tests {
             },
             ProofInstruction::WriteProof {
                 offset: 900,
-                data: alloc::vec![7; 900],
+                data: alloc::vec![7; MAX_CHUNK_LEN],
             },
             ProofInstruction::Verify { step: 3 },
             ProofInstruction::CloseProofBuffer,
@@ -323,10 +333,11 @@ mod tests {
     }
 
     #[test]
-    fn a_write_instruction_fits_a_packet() {
-        // A transaction is at most 1232 bytes: signatures, a message header, accounts,
-        // a blockhash and the instruction.  The chunk leaves room for all of it.
-        let overhead = 1 + 2 * 64 + 3 + 3 * 32 + 32 + 16 + 5;
-        assert!(MAX_CHUNK_LEN + overhead < 1232);
+    fn a_write_instruction_fits_a_transaction() {
+        // The overhead covers two signatures, the message, four keys, a blockhash and the
+        // instruction; it is counted again here without the spare room.
+        let overhead = 2 * 64 + 16 + 4 * 32 + 32 + 16 + 5;
+        assert!(MAX_CHUNK_LEN + overhead < MAX_TRANSACTION_SIZE);
+        assert_eq!(MAX_CHUNK_LEN, 3_671);
     }
 }
