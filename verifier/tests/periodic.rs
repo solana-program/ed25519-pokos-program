@@ -19,7 +19,7 @@ fn columns() -> Vec<Vec<Val>> {
     let mut columns = vec![vec![Val::ZERO; TRACE_ROWS]; PERIODIC_WIDTH];
     let count = u32::from_le_bytes(DATA[..4].try_into().unwrap()) as usize;
     let (sparse, table) = DATA[4..].split_at(count * 8);
-    for e in sparse.chunks_exact(8) {
+    for e in sparse.as_chunks::<8>().0 {
         let col = u16::from_le_bytes([e[0], e[1]]) as usize;
         let row = u16::from_le_bytes([e[2], e[3]]) as usize;
         columns[col][row] = Val::new(u32::from_le_bytes(e[4..8].try_into().unwrap()));
