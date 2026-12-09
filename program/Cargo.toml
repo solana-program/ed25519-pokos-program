@@ -1,6 +1,7 @@
 [package]
 name = "solana-ed25519-pokos-program"
 description = "Solana program that verifies Ed25519 POKOS proofs"
+publish = false
 version = { workspace = true }
 edition = { workspace = true }
 authors = { workspace = true }

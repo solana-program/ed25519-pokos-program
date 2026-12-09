@@ -1,6 +1,7 @@
 [package]
 name = "solana-ed25519-pokos-verifier"
 description = "A resumable no_std verifier of Ed25519 POKOS STARK proofs, sized for Solana's compute budget"
+publish = false
 version = { workspace = true }
 edition = { workspace = true }
 authors = { workspace = true }
