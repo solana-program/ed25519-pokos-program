@@ -72,22 +72,37 @@ pub const PERIODIC_STEPS: usize = periodic::table_entries();
 /// A section is cheap or costly, and a step has the budget of a transaction, so the cheap
 /// sections share a step and the costly ones have a step to themselves.  The groups follow
 /// the measured cost of each section; the tests run every step under the limit.
-const AIR_PLAN: [(usize, usize); 7] = [
-    (0, 11),
-    (11, 14),
-    (14, 17),
-    (17, 20),
-    (20, 24),
-    (24, 28),
-    (28, 32),
-];
+const AIR_PLAN: [(usize, usize); 6] = [(0, 12), (12, 16), (16, 19), (19, 22), (22, 28), (28, 32)];
 const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_SECTIONS);
 
 /// The steps of the AIR constraints: one for each group of sections.  The last also compares
 /// the folded constraints with the quotient.
 pub const AIR_STEPS: usize = AIR_PLAN.len();
+/// The units of work: the opening argument, the periodic columns and the AIR constraints.
+const UNITS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
+
+/// How many units each step runs, one after the other.  A unit costs what its own decoding
+/// and work cost, so the cheap neighbours share a step and the others have one to
+/// themselves.  The tests run every step under the limit.
+const UNITS_PER_STEP: [usize; 33] = [
+    1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, // the opening argument: 13 units
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // the periodic columns
+    1, 1, 1, 1, 1, 1, // the AIR constraints
+];
+
+const fn total(sizes: &[usize]) -> usize {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        sum += sizes[i];
+        i += 1;
+    }
+    sum
+}
+const _: () = assert!(total(&UNITS_PER_STEP) == UNITS);
+
 /// All the steps this module runs.
-pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
+pub const STEPS: usize = UNITS_PER_STEP.len();
 
 const _: () = assert!(ROUNDS <= scratch::MAX_ROUNDS);
 
@@ -233,10 +248,27 @@ fn check_fri_shape(fri: &Fri, params: &FriParameters<ChallengeMmcs>) -> Result<(
     Ok(())
 }
 
-/// Runs step `step` of the opening argument for the proof `proof` of the statement.
+/// Runs step `step` of the verification of the proof `proof` of the statement.
 ///
 /// `scratch` is the area the steps share.
 pub fn run(
+    commit_of_seed: &[u8; 64],
+    public_key: &[u8; 32],
+    context: &[u8; 32],
+    proof: &[u8],
+    scratch: &mut [u8],
+    step: usize,
+) -> Result<(), Error> {
+    let size = *UNITS_PER_STEP.get(step).ok_or(Error::NoSuchStep)?;
+    let first: usize = UNITS_PER_STEP[..step].iter().sum();
+    for unit in first..first + size {
+        run_unit(commit_of_seed, public_key, context, proof, scratch, unit)?;
+    }
+    Ok(())
+}
+
+/// Runs one unit of work.
+fn run_unit(
     commit_of_seed: &[u8; 64],
     public_key: &[u8; 32],
     context: &[u8; 32],
