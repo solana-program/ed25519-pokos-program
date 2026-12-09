@@ -28,7 +28,7 @@ use crate::proof_data::Ed25519PokosStatement;
 use crate::state::proof_buffer_len;
 
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
-pub const VERIFY_STEPS: u16 = 33;
+pub const VERIFY_STEPS: u16 = 25;
 
 /// The compute budget each verification step is sized for.
 pub const STEP_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;

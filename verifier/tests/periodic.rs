@@ -73,7 +73,7 @@ fn periodic_values_match_plonky3() {
     let mut mine: Vec<Challenge> = periodic::sparse_values(&raw);
     mine.resize(PERIODIC_WIDTH, Challenge::ZERO);
     for entry in 0..periodic::table_entries() {
-        for (col, value) in periodic::table_values(&raw, entry) {
+        for (col, value) in periodic::table_values(&raw, entry..entry + 1) {
             mine[col] = value;
         }
     }

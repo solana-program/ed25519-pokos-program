@@ -7,6 +7,7 @@
 //! instead.  The layout of [`DATA`] is described by the exporter in the prover crate.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use ed25519_pokos_air::scalar_mul::{
     FIRST_ROW, NIBBLES, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PHASE_T, PHASE_X_IN,
@@ -111,63 +112,52 @@ fn raw_weight(weights: &[u8], row: usize) -> [u64; 4] {
     })
 }
 
-/// Adds the nibbles of `value` times `weight` to the running sums of the nibble columns.
-///
-/// A nibble is below 16 and a coefficient below 2^31, so the sums of the 192 terms that
-/// reach one column stay far below 2^64 and need no reduction until the end.  The loop
-/// takes a byte, so two nibbles, at a time, and keeps the weight in registers: it is the
-/// hot loop of the whole evaluation.
-#[inline(always)]
-fn add_nibbles(sums: &mut [[u64; 4]], value: &[u8], weight: [u64; 4]) {
-    let [w0, w1, w2, w3] = weight;
-    for (byte, [first, second]) in value.iter().zip(sums.as_chunks_mut::<2>().0) {
-        let (low, high) = (u64::from(byte & 0xf), u64::from(byte >> 4));
-        first[0] += low * w0;
-        first[1] += low * w1;
-        first[2] += low * w2;
-        first[3] += low * w3;
-        second[0] += high * w0;
-        second[1] += high * w1;
-        second[2] += high * w2;
-        second[3] += high * w3;
-    }
-}
-
 fn reduce(sum: [u64; 4]) -> Challenge {
     Challenge::from_basis_coefficients_fn(|i| Val::from_u64(sum[i]))
 }
 
-/// The values at `zeta` of the table columns of the point `entry`, with the columns.
+/// The weights of the three rows of one step that carry table constants: [`PHASE_T`],
+/// [`PHASE_X_IN`] and [`PHASE_Y_IN`].
+type StepWeights = [[u64; 4]; 3];
+
+/// The values at `zeta` of the table columns of the points `entries`, with the columns.
 ///
 /// `weights` holds the [`WEIGHT_LEN`] bytes of the weight of every row.
-pub fn table_values(weights: &[u8], entry: usize) -> Vec<(usize, Challenge)> {
+///
+/// A column is `sum_step constant * weight`, with a nibble for a constant and a weight of
+/// four coefficients.  A nibble is below 16 and a coefficient below 2^31, so the sums of the
+/// 192 terms of a column stay far below 2^64 and are reduced only at the end.  The loop runs
+/// over the steps of one column at a time, so that the sums stay in registers, over the
+/// constants of a point that were gathered into one buffer, and the weights were expanded
+/// once: it is the hot loop of the whole evaluation.
+pub fn table_values(weights: &[u8], entries: Range<usize>) -> Vec<(usize, Challenge)> {
     let (_, table) = parts();
-    let mut values = Vec::with_capacity(2 * NIBBLES);
-    {
-        // On the heap: both would overflow the 4 KB stack frame of SBF.
-        let mut p = alloc::vec![[0u64; 4]; NIBBLES];
-        let mut q = alloc::vec![[0u64; 4]; NIBBLES];
-        for step in 0..WINDOW_COUNT {
+    let steps: Vec<StepWeights> = (0..WINDOW_COUNT)
+        .map(|step| {
             let first_row = FIRST_ROW + step * STEP_ROWS;
+            [PHASE_T, PHASE_X_IN, PHASE_Y_IN].map(|phase| raw_weight(weights, first_row + phase))
+        })
+        .collect();
+    let mut points = alloc::vec![[0u8; POINT_LEN]; WINDOW_COUNT];
+    let mut values = Vec::with_capacity(2 * NIBBLES * entries.len());
+    for entry in entries {
+        for (step, point) in points.iter_mut().enumerate() {
             let at = (step_window(step) * WINDOW_ENTRIES + entry) * POINT_LEN;
-            let (x, rest) = table[at..at + POINT_LEN].split_at(32);
-            let (y, dxy) = rest.split_at(32);
-            let weight = |phase: usize| raw_weight(weights, first_row + phase);
-            add_nibbles(&mut p, dxy, weight(PHASE_T));
-            add_nibbles(&mut p, y, weight(PHASE_X_IN));
-            add_nibbles(&mut q, x, weight(PHASE_X_IN));
-            add_nibbles(&mut p, x, weight(PHASE_Y_IN));
-            add_nibbles(&mut q, y, weight(PHASE_Y_IN));
+            point.copy_from_slice(&table[at..at + POINT_LEN]);
         }
         for nibble in 0..NIBBLES {
-            values.push((
-                table_col(PERIODIC_TABLE_P_BASE, entry, nibble),
-                reduce(p[nibble]),
-            ));
-            values.push((
-                table_col(PERIODIC_TABLE_Q_BASE, entry, nibble),
-                reduce(q[nibble]),
-            ));
+            let (byte, shift) = (nibble / 2, 4 * (nibble % 2));
+            let (mut p, mut q) = ([0u64; 4], [0u64; 4]);
+            for (point, [at_t, at_x, at_y]) in points.iter().zip(&steps) {
+                let digit = |field: usize| u64::from((point[32 * field + byte] >> shift) & 0xf);
+                let (x, y, dxy) = (digit(0), digit(1), digit(2));
+                for i in 0..4 {
+                    p[i] += dxy * at_t[i] + y * at_x[i] + x * at_y[i];
+                    q[i] += x * at_x[i] + y * at_y[i];
+                }
+            }
+            values.push((table_col(PERIODIC_TABLE_P_BASE, entry, nibble), reduce(p)));
+            values.push((table_col(PERIODIC_TABLE_Q_BASE, entry, nibble), reduce(q)));
         }
     }
     values

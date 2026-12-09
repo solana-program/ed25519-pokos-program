@@ -9,7 +9,7 @@
 //! | next `QUERY_STEPS` | for two queries each: reduces the opened rows, folds, and compares with the final polynomial |
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
-//! | next `16` | evaluates the periodic columns of the AIR at `zeta`, one point of the base-point table per step; the first also computes the weights |
+//! | next `1 + 8` | evaluates the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
 //! | next `7` | folds a group of sections of the AIR constraints into the accumulator; the last step compares it with the quotient |
 //!
 //! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
@@ -63,9 +63,11 @@ const QUERIES_PER_STEP: usize = 2;
 pub const QUERY_STEPS: usize = NUM_QUERIES.div_ceil(QUERIES_PER_STEP);
 /// The steps of the opening argument.
 pub const OPENING_STEPS: usize = PLAN_STEPS + QUERY_STEPS + INPUT_BATCHES + ROUNDS;
-/// The steps that evaluate the periodic columns: one for each point of the table, the first
-/// of which also computes the weights and the columns before the table.
-pub const PERIODIC_STEPS: usize = periodic::table_entries();
+/// The points of the table that one unit evaluates.
+const TABLE_ENTRIES_PER_STEP: usize = 2;
+/// The units that evaluate the periodic columns: the weights and the columns before the
+/// table, then the points of the table by pairs.
+pub const PERIODIC_STEPS: usize = 1 + periodic::table_entries() / TABLE_ENTRIES_PER_STEP;
 /// The sections of the AIR that each step folds, in order: the first section of a step, and
 /// the one after its last.
 ///
@@ -84,9 +86,10 @@ const UNITS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
 /// How many units each step runs, one after the other.  A unit costs what its own decoding
 /// and work cost, so the cheap neighbours share a step and the others have one to
 /// themselves.  The tests run every step under the limit.
-const UNITS_PER_STEP: [usize; 33] = [
-    1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, // the opening argument: 13 units
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // the periodic columns
+const UNITS_PER_STEP: [usize; 25] = [
+    // The opening argument, 13 units, and the weights of the periodic columns.
+    1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 2, //
+    1, 1, 1, 1, 1, 1, 1, 1, // the points of the table
     1, 1, 1, 1, 1, 1, // the AIR constraints
 ];
 
@@ -609,8 +612,7 @@ fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(),
 #[inline(never)]
 fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<(), Error> {
     if step == 0 {
-        // The first step also evaluates the columns before the table, with the weights it
-        // has just computed.
+        // The weights, and with them the columns before the table.
         let zeta = read_challenge(scratch, Slot::Zeta)?;
         let config = setup_config(context);
         let domain = <crate::config::Pcs as p3_commit::Pcs<Challenge, Challenger>>::
@@ -623,8 +625,13 @@ fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<
         {
             scratch::write_periodic(scratch, column, value)?;
         }
+        return Ok(());
     }
-    let values = periodic::table_values(scratch::weight_bytes(scratch)?, step);
+    let first = (step - 1) * TABLE_ENTRIES_PER_STEP;
+    let values = periodic::table_values(
+        scratch::weight_bytes(scratch)?,
+        first..first + TABLE_ENTRIES_PER_STEP,
+    );
     for (column, value) in values {
         scratch::write_periodic(scratch, column, &value)?;
     }
