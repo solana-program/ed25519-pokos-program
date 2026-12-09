@@ -62,8 +62,34 @@ pub const OPENING_STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUN
 /// The steps that evaluate the periodic columns: the weights, the sparse columns, then one
 /// step for each point of the table.
 pub const PERIODIC_STEPS: usize = 2 + periodic::table_entries();
-/// The steps of the AIR constraints: one for each section, then the final comparison.
-pub const AIR_STEPS: usize = ed25519_pokos_air::EVAL_SECTIONS + 1;
+/// The sections of the AIR that each step folds, in order: the first section of a step, and
+/// the one after its last.
+///
+/// A section is cheap or costly, and a step has the budget of a transaction, so the cheap
+/// sections share a step and the costly ones have a step to themselves.  The groups follow
+/// the measured cost of each section; the tests run every step under the limit.
+const AIR_PLAN: [(usize, usize); 15] = [
+    (0, 10),
+    (10, 11),
+    (11, 13),
+    (13, 14),
+    (14, 15),
+    (15, 16),
+    (16, 17),
+    (17, 18),
+    (18, 19),
+    (19, 20),
+    (20, 21),
+    (21, 23),
+    (23, 25),
+    (25, 27),
+    (27, 32),
+];
+const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_SECTIONS);
+
+/// The steps of the AIR constraints: one for each group of sections, then the final
+/// comparison.
+pub const AIR_STEPS: usize = AIR_PLAN.len() + 1;
 /// All the steps this module runs.
 pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
 
@@ -579,11 +605,11 @@ fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), 
     } else {
         read_challenge(scratch, Slot::Accumulator)?
     };
-    if step == ed25519_pokos_air::EVAL_SECTIONS {
+    let Some(&(first, end)) = AIR_PLAN.get(step) else {
         return air::finish(&inputs, accumulator).map_err(|_| Error::Rejected);
-    }
+    };
     let accumulator =
-        air::eval_sections(&inputs, accumulator, step..step + 1).map_err(|_| Error::Malformed)?;
+        air::eval_sections(&inputs, accumulator, first..end).map_err(|_| Error::Malformed)?;
     write_challenge(scratch, Slot::Accumulator, &accumulator)
 }
 

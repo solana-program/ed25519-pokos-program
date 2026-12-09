@@ -99,13 +99,25 @@ fn raw_weight(weights: &[u8], row: usize) -> [u64; 4] {
 /// Adds the nibbles of `value` times `weight` to the running sums of the nibble columns.
 ///
 /// A nibble is below 16 and a coefficient below 2^31, so the sums of the 192 terms that
-/// reach one column stay far below 2^64 and need no reduction until the end.
+/// reach one column stay far below 2^64 and need no reduction until the end.  The loop
+/// takes a byte, so two nibbles, at a time, and keeps the weight in registers: it is the
+/// hot loop of the whole evaluation.
+#[inline(always)]
 fn add_nibbles(sums: &mut [[u64; 4]], value: &[u8], weight: [u64; 4]) {
-    for (nibble, sum) in sums.iter_mut().enumerate() {
-        let digit = u64::from((value[nibble / 2] >> (4 * (nibble % 2))) & 0xf);
-        for (sum, weight) in sum.iter_mut().zip(weight) {
-            *sum += digit * weight;
-        }
+    let [w0, w1, w2, w3] = weight;
+    for (byte, pair) in value.iter().zip(sums.chunks_exact_mut(2)) {
+        let (low, high) = (u64::from(byte & 0xf), u64::from(byte >> 4));
+        let [first, second] = pair else {
+            unreachable!()
+        };
+        first[0] += low * w0;
+        first[1] += low * w1;
+        first[2] += low * w2;
+        first[3] += low * w3;
+        second[0] += high * w0;
+        second[1] += high * w1;
+        second[2] += high * w2;
+        second[3] += high * w3;
     }
 }
 
