@@ -4,17 +4,18 @@
 //! of [`ed25519_pokos_air::eval_section`].  The folder's accumulator is the only state the
 //! sections share, so a caller can run them in different transactions and carry it.
 
+use alloc::vec::Vec;
+
 use ed25519_pokos_air::eval_section;
 use p3_air::RowWindow;
 use p3_commit::PolynomialSpace;
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrixView;
-use p3_matrix::stack::VerticalPair;
-use p3_uni_stark::{VerifierConstraintFolder, recompose_quotient_from_chunks};
+use p3_uni_stark::recompose_quotient_from_chunks;
 
 use crate::config::{Challenge, SeedChainStarkConfig, Val};
 use crate::opening::Geometry;
 use crate::proof::SeedChainStarkProof;
+use crate::raw_air::{RawExt, RawFolder};
 
 /// Why the constraints do not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub struct Inputs<'a> {
     pub geometry: &'a Geometry,
     pub public_values: &'a [Val],
     /// The periodic columns at `zeta`.
-    pub periodic: &'a [Challenge],
+    pub periodic: &'a [RawExt],
     pub zeta: Challenge,
     pub alpha: Challenge,
 }
@@ -56,26 +57,24 @@ pub fn eval_sections(
         .geometry
         .init_trace_domain
         .selectors_at_point(inputs.zeta);
-    let empty = || RowMajorMatrixView::new(&[], 0);
-    let mut folder = VerifierConstraintFolder::<SeedChainStarkConfig> {
-        main: VerticalPair::new(
-            RowMajorMatrixView::new_row(local),
-            RowMajorMatrixView::new_row(next),
-        ),
-        preprocessed: VerticalPair::new(empty(), empty()),
-        preprocessed_window: RowWindow::from_two_rows(&[], &[]),
-        periodic_values: inputs.periodic,
+    let convert =
+        |row: &[Challenge]| -> Vec<RawExt> { row.iter().map(RawExt::from_challenge).collect() };
+    let (local, next) = (convert(local), convert(next));
+    let mut folder = RawFolder {
+        main: RowWindow::from_two_rows(&local, &next),
+        empty: RowWindow::from_two_rows(&[], &[]),
+        periodic: inputs.periodic,
         public_values: inputs.public_values,
-        is_first_row: selectors.is_first_row,
-        is_last_row: selectors.is_last_row,
-        is_transition: selectors.is_transition,
-        alpha: inputs.alpha,
-        accumulator,
+        is_first_row: RawExt::from_challenge(&selectors.is_first_row),
+        is_last_row: RawExt::from_challenge(&selectors.is_last_row),
+        is_transition: RawExt::from_challenge(&selectors.is_transition),
+        alpha: RawExt::from_challenge(&inputs.alpha),
+        accumulator: RawExt::from_challenge(&accumulator),
     };
     for section in sections {
         eval_section(&mut folder, section);
     }
-    Ok(folder.accumulator)
+    Ok(folder.accumulator.to_challenge())
 }
 
 /// Checks that the folded constraints are the quotient times the vanishing polynomial.

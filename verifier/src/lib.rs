@@ -10,5 +10,6 @@ pub mod opening;
 pub mod periodic;
 pub mod proof;
 pub mod raw;
+pub mod raw_air;
 pub mod scratch;
 pub mod staged;

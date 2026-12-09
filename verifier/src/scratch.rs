@@ -12,6 +12,7 @@ use p3_field::{BasedVectorSpace, PrimeField32};
 
 use crate::challenger::ByteChallenger;
 use crate::config::{Challenge, Val, settings};
+use crate::raw_air::RawExt;
 use crate::staged::Error;
 
 /// The most rounds of FRI folding the scratch area has room for.
@@ -275,9 +276,22 @@ pub fn read_periodic(scratch: &[u8], column: usize) -> Result<Challenge, Error> 
     get_challenge(&scratch[PERIODIC + column * CHALLENGE_LEN..])
 }
 
-/// Reads the values of all the periodic columns at `zeta` back.
-pub fn read_periodics(scratch: &[u8]) -> Result<Vec<Challenge>, Error> {
-    (0..ed25519_pokos_air::PERIODIC_COLS)
-        .map(|column| read_periodic(scratch, column))
-        .collect()
+/// Reads the values of all the periodic columns at `zeta` back, as canonical coefficients.
+///
+/// Only the program writes them, as canonical values, so they are not checked again.
+pub fn read_periodics(scratch: &[u8]) -> Result<Vec<RawExt>, Error> {
+    let area = scratch
+        .get(PERIODIC..PERIODIC + ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN)
+        .filter(|_| scratch.len() >= LEN)
+        .ok_or(Error::Scratch)?;
+    Ok(area
+        .as_chunks::<CHALLENGE_LEN>()
+        .0
+        .iter()
+        .map(|value| {
+            RawExt(core::array::from_fn(|i| {
+                u32::from_le_bytes(value[4 * i..4 * i + 4].try_into().unwrap())
+            }))
+        })
+        .collect())
 }
