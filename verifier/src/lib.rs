@@ -2,4 +2,6 @@
 extern crate alloc;
 
 pub mod config;
-pub mod spike;
+pub mod hash;
+pub mod opening;
+pub mod proof;

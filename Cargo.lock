@@ -1241,6 +1241,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "linked_list_allocator"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2447,9 +2453,11 @@ name = "solana-ed25519-pokos-program"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "linked_list_allocator",
  "mollusk-svm",
  "pinocchio",
  "solana-account",
+ "solana-compute-budget",
  "solana-ed25519-pokos-interface",
  "solana-ed25519-pokos-verifier",
  "solana-instruction 4.0.0",
@@ -2475,6 +2483,9 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "rand 0.10.4",
+ "solana-define-syscall 5.4.0",
+ "tracing",
+ "wincode",
 ]
 
 [[package]]

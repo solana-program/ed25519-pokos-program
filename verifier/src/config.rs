@@ -8,7 +8,6 @@ use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
 use p3_fri::{FriParameters, HidingFriPcs};
-use p3_keccak::Keccak256Hash;
 use p3_koala_bear::KoalaBear;
 use p3_merkle_tree::MerkleTreeHidingMmcs;
 use p3_symmetric::{CompressionFunctionFromHasher, SerializingHasher};
@@ -26,7 +25,7 @@ pub const MERKLE_SALT_ELEMS: usize = 5;
 /// Random codewords appended to every committed private matrix.
 pub const NUM_RANDOM_CODEWORDS: usize = 4;
 
-type ByteHash = Keccak256Hash;
+type ByteHash = crate::hash::Keccak256;
 type FieldHash = SerializingHasher<ByteHash>;
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, DIGEST_BYTES>;
 pub type ValMmcs = MerkleTreeHidingMmcs<
@@ -40,7 +39,7 @@ pub type ValMmcs = MerkleTreeHidingMmcs<
     MERKLE_SALT_ELEMS,
 >;
 type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
-type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
+pub type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
 type Dft = Radix2DitParallel<Val>;
 pub type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 
@@ -64,7 +63,7 @@ pub mod settings {
 
 /// The configuration of the verifier, whose transcript starts from `context`.
 pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
-    let byte_hash = ByteHash {};
+    let byte_hash = crate::hash::Keccak256;
     let field_hash = FieldHash::new(byte_hash);
     let compress = MyCompress::new(byte_hash);
     let val_mmcs = ValMmcs::new(
