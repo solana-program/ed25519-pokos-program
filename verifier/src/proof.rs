@@ -15,9 +15,9 @@ use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
 use p3_merkle_tree::PrunedMerklePaths;
 use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues, Proof};
-use wincode::{SchemaRead, SchemaWrite};
+use wincode::SchemaRead;
 
-use crate::config::{Challenge, DIGEST_BYTES, SeedChainStarkConfig, Val};
+use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig, Val};
 
 /// Largest encoded proof the verifier decodes.
 pub const MAX_PROOF_BYTES: usize = 1 << 20;
@@ -34,9 +34,9 @@ type WireDigest = [u8; DIGEST_BYTES];
 /// A Merkle cap: a power-of-two number of digests.
 type WireCap = Vec<WireDigest>;
 
-/// The wire form of a seed-chain proof.
-#[derive(SchemaWrite, SchemaRead)]
-pub(crate) struct WireProof {
+/// The part of the wire form that comes before the openings of the input commitments.
+#[derive(SchemaRead)]
+struct WireHead {
     trace_commitment: WireCap,
     quotient_commitment: WireCap,
     random_commitment: WireCap,
@@ -49,8 +49,11 @@ pub(crate) struct WireProof {
     batch_pow_witness: WireVal,
     commit_phase_commits: Vec<WireCap>,
     commit_pow_witnesses: Vec<WireVal>,
-    input_openings: Vec<WireInputOpening>,
-    commit_phase_openings: Vec<WireCommitPhaseStep>,
+}
+
+/// The part of the wire form that follows the openings of the folding rounds.
+#[derive(SchemaRead)]
+struct WireTail {
     final_poly: Vec<WireChallenge>,
     query_pow_witness: WireVal,
     degree_bits: u8,
@@ -58,84 +61,267 @@ pub(crate) struct WireProof {
 }
 
 /// The rows of one commitment that the queries open, with their Merkle proof.
-#[derive(SchemaWrite, SchemaRead)]
-pub(crate) struct WireInputOpening {
+#[derive(SchemaRead)]
+struct WireInputOpening {
     opened_values: Vec<Vec<Vec<WireVal>>>,
     salts: Vec<Vec<Vec<WireVal>>>,
     siblings: Vec<WireDigest>,
 }
 
+/// The beginning of [`WireInputOpening`]: the rows alone.
+#[derive(SchemaRead)]
+struct WireInputRows {
+    opened_values: Vec<Vec<Vec<WireVal>>>,
+}
+
 /// What the queries open of one FRI folding round, with their Merkle proof.
-#[derive(SchemaWrite, SchemaRead)]
-pub(crate) struct WireCommitPhaseStep {
+#[derive(SchemaRead)]
+struct WireCommitPhaseStep {
     sibling_values: Vec<Vec<WireChallenge>>,
     salts: Vec<Vec<Vec<WireVal>>>,
     siblings: Vec<WireDigest>,
 }
 
-/// Decodes a proof from untrusted bytes.
+/// The beginning of [`WireCommitPhaseStep`]: the sibling values alone.
+#[derive(SchemaRead)]
+struct WireStepSiblings {
+    sibling_values: Vec<Vec<WireChallenge>>,
+}
+
+/// The parts of a proof a step reads.
+///
+/// Decoding costs compute units in proportion to what it decodes, and most of a proof is
+/// the openings, so a step decodes what it uses.  The parts left out are empty in the result.
+/// A step that reads a part checks it, so every part is checked by some step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// The commitments and the claimed values, with no opening of any commitment.
+    Claims,
+    /// The claimed values, the rows every query opened and the sibling values of every
+    /// folding round, with no Merkle proof.
+    Rows,
+    /// The claimed values and one input commitment's rows and Merkle proof.
+    InputBatch(usize),
+    /// The claimed values and one folding round's sibling values and Merkle proof.
+    Round(usize),
+    /// Everything.
+    All,
+}
+
+/// Decodes a whole proof from untrusted bytes.
 ///
 /// Returns `None` if the bytes are too long, are not the encoding of a proof, carry
 /// trailing bytes, or hold a value that is not canonical.
 pub fn decode_proof(bytes: &[u8]) -> Option<SeedChainStarkProof> {
+    decode_parts(bytes, Need::All)
+}
+
+/// A cursor that measures the wire form without reading it.
+struct Walker<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Walker<'_> {
+    fn skip(&mut self, len: usize) -> Option<()> {
+        let end = self.at.checked_add(len)?;
+        (end <= self.bytes.len()).then(|| self.at = end)
+    }
+
+    fn len(&mut self) -> Option<usize> {
+        let bytes = self.bytes.get(self.at..self.at.checked_add(8)?)?;
+        self.at += 8;
+        let len = usize::try_from(u64::from_le_bytes(bytes.try_into().ok()?)).ok()?;
+        // An item is at least a byte, so no length exceeds what is left.
+        (len <= self.bytes.len() - self.at).then_some(len)
+    }
+
+    /// Skips `depth` nested vectors of items of `item_len` bytes.
+    fn skip_vecs(&mut self, depth: usize, item_len: usize) -> Option<()> {
+        let len = self.len()?;
+        if depth == 1 {
+            return self.skip(len.checked_mul(item_len)?);
+        }
+        (0..len).try_for_each(|_| self.skip_vecs(depth - 1, item_len))
+    }
+}
+
+/// Decodes the parts of a proof that `need` names from untrusted bytes.
+///
+/// The whole of the bytes is measured and so checked to be one proof's encoding, but only
+/// the named parts are read.  `None` as for [`decode_proof`], for the parts read.
+pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
     if bytes.len() > MAX_PROOF_BYTES {
         return None;
     }
-    from_wire(wincode::deserialize_exact(bytes).ok()?)
-}
+    let mut walker = Walker { bytes, at: 0 };
 
-fn from_wire(wire: WireProof) -> Option<SeedChainStarkProof> {
+    // The head: three caps, the opened values, the hidden openings, the witness, the
+    // commitments of the folding rounds and their witnesses.
+    for _ in 0..3 {
+        walker.skip_vecs(1, DIGEST_BYTES)?;
+    }
+    walker.skip_vecs(1, 16)?;
+    walker.skip_vecs(1, 16)?;
+    walker.skip_vecs(2, 16)?;
+    walker.skip_vecs(1, 16)?;
+    walker.skip_vecs(4, 16)?;
+    walker.skip(4)?;
+    walker.skip_vecs(2, DIGEST_BYTES)?;
+    walker.skip_vecs(1, 4)?;
+    let head_end = walker.at;
+
+    // The openings of the input commitments and of the folding rounds: where each starts.
+    let mut input_spans = Vec::new();
+    for _ in 0..walker.len()? {
+        let start = walker.at;
+        walker.skip_vecs(3, 4)?;
+        walker.skip_vecs(3, 4)?;
+        walker.skip_vecs(1, DIGEST_BYTES)?;
+        input_spans.push(start..walker.at);
+    }
+    let mut round_spans = Vec::new();
+    for _ in 0..walker.len()? {
+        let start = walker.at;
+        walker.skip_vecs(2, 16)?;
+        walker.skip_vecs(3, 4)?;
+        walker.skip_vecs(1, DIGEST_BYTES)?;
+        round_spans.push(start..walker.at);
+    }
+    let tail_start = walker.at;
+    walker.skip_vecs(1, 16)?;
+    walker.skip(4 + 1 + 4)?;
+    if walker.at != bytes.len() {
+        return None;
+    }
+
+    let head: WireHead = wincode::deserialize_exact(&bytes[..head_end]).ok()?;
+    let tail: WireTail = wincode::deserialize_exact(&bytes[tail_start..]).ok()?;
+
+    let empty_opening = || BatchMultiOpening {
+        opened_values: Vec::new(),
+        opening_proof: (
+            Vec::new(),
+            PrunedMerklePaths {
+                sibling_hashes: Vec::new(),
+            },
+        ),
+    };
+    let input_openings = input_spans
+        .iter()
+        .enumerate()
+        .map(|(batch, span)| {
+            let wire = &bytes[span.clone()];
+            Some(match need {
+                Need::All => {
+                    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
+                    BatchMultiOpening {
+                        opened_values: try_map3(&opening.opened_values, val_from_wire)?,
+                        opening_proof: (
+                            try_map3(&opening.salts, val_from_wire)?,
+                            PrunedMerklePaths {
+                                sibling_hashes: opening.siblings,
+                            },
+                        ),
+                    }
+                }
+                Need::InputBatch(wanted) if wanted == batch => {
+                    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
+                    BatchMultiOpening {
+                        opened_values: try_map3(&opening.opened_values, val_from_wire)?,
+                        opening_proof: (
+                            try_map3(&opening.salts, val_from_wire)?,
+                            PrunedMerklePaths {
+                                sibling_hashes: opening.siblings,
+                            },
+                        ),
+                    }
+                }
+                Need::Rows => {
+                    let rows: WireInputRows = wincode::deserialize(wire).ok()?;
+                    BatchMultiOpening {
+                        opened_values: try_map3(&rows.opened_values, val_from_wire)?,
+                        ..empty_opening()
+                    }
+                }
+                _ => empty_opening(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+
+    let commit_phase_openings = round_spans
+        .iter()
+        .enumerate()
+        .map(|(round, span)| {
+            let wire = &bytes[span.clone()];
+            let empty = CommitPhaseMultiStep {
+                sibling_values: Vec::new(),
+                opening_proof: (
+                    Vec::new(),
+                    PrunedMerklePaths {
+                        sibling_hashes: Vec::new(),
+                    },
+                ),
+            };
+            Some(match need {
+                Need::All => full_round(wire)?,
+                Need::Round(wanted) if wanted == round => full_round(wire)?,
+                Need::Rows => {
+                    let step: WireStepSiblings = wincode::deserialize(wire).ok()?;
+                    CommitPhaseMultiStep {
+                        sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
+                        ..empty
+                    }
+                }
+                _ => empty,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+
     let fri = FriProof {
-        batch_pow_witness: val_from_wire(&wire.batch_pow_witness)?,
-        commit_phase_commits: try_map(&wire.commit_phase_commits, cap_from_wire)?,
-        commit_pow_witnesses: try_map(&wire.commit_pow_witnesses, val_from_wire)?,
-        input_openings: try_map(&wire.input_openings, |opening| {
-            Some(BatchMultiOpening {
-                opened_values: try_map3(&opening.opened_values, val_from_wire)?,
-                opening_proof: (
-                    try_map3(&opening.salts, val_from_wire)?,
-                    PrunedMerklePaths {
-                        sibling_hashes: opening.siblings.clone(),
-                    },
-                ),
-            })
-        })?,
-        commit_phase_openings: try_map(&wire.commit_phase_openings, |step| {
-            Some(CommitPhaseMultiStep {
-                sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
-                opening_proof: (
-                    try_map3(&step.salts, val_from_wire)?,
-                    PrunedMerklePaths {
-                        sibling_hashes: step.siblings.clone(),
-                    },
-                ),
-            })
-        })?,
-        final_poly: try_map(&wire.final_poly, challenge_from_wire)?,
-        query_pow_witness: val_from_wire(&wire.query_pow_witness)?,
+        batch_pow_witness: val_from_wire(&head.batch_pow_witness)?,
+        commit_phase_commits: try_map(&head.commit_phase_commits, cap_from_wire)?,
+        commit_pow_witnesses: try_map(&head.commit_pow_witnesses, val_from_wire)?,
+        input_openings,
+        commit_phase_openings,
+        final_poly: try_map(&tail.final_poly, challenge_from_wire)?,
+        query_pow_witness: val_from_wire(&tail.query_pow_witness)?,
     };
 
     Some(SeedChainStarkProof {
         commitments: Commitments {
-            trace: cap_from_wire(&wire.trace_commitment)?,
-            quotient_chunks: cap_from_wire(&wire.quotient_commitment)?,
-            random: Some(cap_from_wire(&wire.random_commitment)?),
+            trace: cap_from_wire(&head.trace_commitment)?,
+            quotient_chunks: cap_from_wire(&head.quotient_commitment)?,
+            random: Some(cap_from_wire(&head.random_commitment)?),
         },
         opened_values: OpenedValues {
-            trace_local: try_map(&wire.trace_local, challenge_from_wire)?,
-            trace_next: Some(try_map(&wire.trace_next, challenge_from_wire)?),
+            trace_local: try_map(&head.trace_local, challenge_from_wire)?,
+            trace_next: Some(try_map(&head.trace_next, challenge_from_wire)?),
             preprocessed: None,
-            quotient_chunks: try_map2(&wire.quotient_chunks, challenge_from_wire)?,
-            random: Some(try_map(&wire.random, challenge_from_wire)?),
+            quotient_chunks: try_map2(&head.quotient_chunks, challenge_from_wire)?,
+            random: Some(try_map(&head.random, challenge_from_wire)?),
         },
         opening_proof: (
-            try_map(&wire.hidden_openings, |round| {
+            try_map(&head.hidden_openings, |round| {
                 try_map3(round, challenge_from_wire)
             })?,
             fri,
         ),
-        degree_bits: usize::from(wire.degree_bits),
-        ood_pow_witness: val_from_wire(&wire.ood_pow_witness)?,
+        degree_bits: usize::from(tail.degree_bits),
+        ood_pow_witness: val_from_wire(&tail.ood_pow_witness)?,
+    })
+}
+
+fn full_round(wire: &[u8]) -> Option<CommitPhaseMultiStep<Challenge, ChallengeMmcs>> {
+    let step: WireCommitPhaseStep = wincode::deserialize_exact(wire).ok()?;
+    Some(CommitPhaseMultiStep {
+        sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
+        opening_proof: (
+            try_map3(&step.salts, val_from_wire)?,
+            PrunedMerklePaths {
+                sibling_hashes: step.siblings,
+            },
+        ),
     })
 }
 

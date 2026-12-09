@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use p3_field::integers::QuotientMap;
 use p3_field::{BasedVectorSpace, PrimeField32};
 
+use crate::challenger::ByteChallenger;
 use crate::config::{Challenge, Val, settings};
 use crate::staged::Error;
 
@@ -24,7 +25,10 @@ const ALPHA_STARK: usize = ZETA + CHALLENGE_LEN;
 const ALPHA: usize = ALPHA_STARK + CHALLENGE_LEN;
 const BETAS: usize = ALPHA + CHALLENGE_LEN;
 const INDICES: usize = BETAS + MAX_ROUNDS * CHALLENGE_LEN;
-const ROWS: usize = (INDICES + 4 * settings::NUM_QUERIES).next_multiple_of(8);
+/// Room for the saved state of one challenger, with its length.
+const SNAPSHOT_LEN: usize = 256;
+const SNAPSHOTS: usize = (INDICES + 4 * settings::NUM_QUERIES).next_multiple_of(8);
+const ROWS: usize = SNAPSHOTS + 2 * SNAPSHOT_LEN;
 /// One row of one round of one query: its group index, then the values.
 const SLOT_LEN: usize = 4 + MAX_ARITY * CHALLENGE_LEN;
 
@@ -48,39 +52,108 @@ pub struct Plan {
 
 fn put_challenge(out: &mut [u8], value: &Challenge) {
     let coefficients: &[Val] = value.as_basis_coefficients_slice();
-    for (chunk, coefficient) in out.chunks_exact_mut(4).zip(coefficients) {
-        chunk.copy_from_slice(&coefficient.as_canonical_u32().to_le_bytes());
+    for (chunk, coefficient) in out.as_chunks_mut::<4>().0.iter_mut().zip(coefficients) {
+        *chunk = coefficient.as_canonical_u32().to_le_bytes();
     }
 }
 
 fn get_challenge(bytes: &[u8]) -> Result<Challenge, Error> {
     let mut coefficients = [Val::new(0); 4];
-    for (coefficient, chunk) in coefficients.iter_mut().zip(bytes.chunks_exact(4)) {
-        let value = u32::from_le_bytes(chunk.try_into().map_err(|_| Error::Scratch)?);
+    for (coefficient, chunk) in coefficients.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        let value = u32::from_le_bytes(*chunk);
         *coefficient = Val::from_canonical_checked(value).ok_or(Error::Scratch)?;
     }
     Challenge::from_basis_coefficients_slice(&coefficients).ok_or(Error::Scratch)
 }
 
-impl Plan {
-    /// Saves the plan.  The area must be [`LEN`] bytes.
-    pub fn write(&self, scratch: &mut [u8]) -> Result<(), Error> {
-        if scratch.len() < LEN || self.betas.len() > MAX_ROUNDS {
-            return Err(Error::Scratch);
-        }
-        put_challenge(&mut scratch[ZETA..], &self.zeta);
-        put_challenge(&mut scratch[ALPHA_STARK..], &self.alpha_stark);
-        put_challenge(&mut scratch[ALPHA..], &self.alpha);
-        for (i, beta) in self.betas.iter().enumerate() {
-            put_challenge(&mut scratch[BETAS + i * CHALLENGE_LEN..], beta);
-        }
-        for (i, &index) in self.indices.iter().enumerate() {
-            let index = u32::try_from(index).map_err(|_| Error::Scratch)?;
-            scratch[INDICES + 4 * i..][..4].copy_from_slice(&index.to_le_bytes());
-        }
-        Ok(())
-    }
+/// A challenge that a step saves.
+#[derive(Clone, Copy, Debug)]
+pub enum Slot {
+    /// The out-of-domain point.
+    Zeta,
+    /// Folds the AIR constraints.
+    AlphaStark,
+    /// Batches the claimed openings.
+    Alpha,
+}
 
+/// Saves a challenge.
+pub fn write_challenge(scratch: &mut [u8], slot: Slot, value: &Challenge) -> Result<(), Error> {
+    let at = match slot {
+        Slot::Zeta => ZETA,
+        Slot::AlphaStark => ALPHA_STARK,
+        Slot::Alpha => ALPHA,
+    };
+    put_challenge(scratch.get_mut(at..).ok_or(Error::Scratch)?, value);
+    Ok(())
+}
+
+/// Reads a challenge back.
+pub fn read_challenge(scratch: &[u8], slot: Slot) -> Result<Challenge, Error> {
+    let at = match slot {
+        Slot::Zeta => ZETA,
+        Slot::AlphaStark => ALPHA_STARK,
+        Slot::Alpha => ALPHA,
+    };
+    get_challenge(scratch.get(at..).ok_or(Error::Scratch)?)
+}
+
+/// Saves the folding challenges and the query indices.
+pub fn write_folding(
+    scratch: &mut [u8],
+    betas: &[Challenge],
+    indices: &[usize],
+) -> Result<(), Error> {
+    if scratch.len() < LEN || betas.len() > MAX_ROUNDS || indices.len() != settings::NUM_QUERIES {
+        return Err(Error::Scratch);
+    }
+    for (i, beta) in betas.iter().enumerate() {
+        put_challenge(&mut scratch[BETAS + i * CHALLENGE_LEN..], beta);
+    }
+    for (i, &index) in indices.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| Error::Scratch)?;
+        scratch[INDICES + 4 * i..][..4].copy_from_slice(&index.to_le_bytes());
+    }
+    Ok(())
+}
+
+/// The saved states of the challenger, one for each layer of the transcript that a later
+/// step resumes after.
+#[derive(Clone, Copy, Debug)]
+pub enum Snapshot {
+    /// Inside the opening argument of the STARK, before the polynomial commitment scheme.
+    Stark,
+    /// Inside the polynomial commitment scheme, before FRI.
+    Pcs,
+}
+
+/// Saves the state of a challenger.
+pub fn write_snapshot(
+    scratch: &mut [u8],
+    which: Snapshot,
+    challenger: &ByteChallenger,
+) -> Result<(), Error> {
+    let at = SNAPSHOTS + which as usize * SNAPSHOT_LEN;
+    let bytes = challenger.export().ok_or(Error::Scratch)?;
+    let area = scratch
+        .get_mut(at..at + SNAPSHOT_LEN)
+        .ok_or(Error::Scratch)?;
+    area.get_mut(..bytes.len())
+        .ok_or(Error::Scratch)?
+        .copy_from_slice(&bytes);
+    Ok(())
+}
+
+/// Reads the state of a challenger back.
+pub fn read_snapshot(scratch: &[u8], which: Snapshot) -> Result<ByteChallenger, Error> {
+    let at = SNAPSHOTS + which as usize * SNAPSHOT_LEN;
+    let area = scratch.get(at..at + SNAPSHOT_LEN).ok_or(Error::Scratch)?;
+    ByteChallenger::import(area)
+        .map(|(challenger, _)| challenger)
+        .ok_or(Error::Scratch)
+}
+
+impl Plan {
     /// Reads the plan back, for a proof of `rounds` rounds of folding.
     pub fn read(scratch: &[u8], rounds: usize) -> Result<Self, Error> {
         if scratch.len() < LEN || rounds > MAX_ROUNDS {

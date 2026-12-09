@@ -1,6 +1,7 @@
 #![no_std]
 extern crate alloc;
 
+pub mod challenger;
 pub mod config;
 pub mod gate;
 pub mod hash;

@@ -3,7 +3,7 @@
 //! The verifier never commits to anything, so the random number generators the types ask
 //! for are never drawn from.
 
-use p3_challenger::{HashChallenger, SerializingChallenger32};
+use p3_challenger::SerializingChallenger32;
 use p3_commit::ExtensionMmcs;
 use p3_dft::Radix2DitParallel;
 use p3_field::extension::BinomialExtensionField;
@@ -42,7 +42,7 @@ type InnerValMmcs = MerkleTreeHidingMmcs<
 /// at a time.
 pub type ValMmcs = crate::gate::Gated<InnerValMmcs>;
 pub type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
-pub type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
+pub type Challenger = SerializingChallenger32<Val, crate::challenger::ByteChallenger>;
 type Dft = Radix2DitParallel<Val>;
 pub type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 
@@ -67,6 +67,16 @@ pub mod settings {
 /// The configuration of the verifier, whose transcript starts from `context`.
 pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
     setup_gated_config(context, crate::gate::Gate::all())
+}
+
+/// The challenger that starts the transcript of a proof for `context`, and a handle on its
+/// state.
+pub fn initial_challenger(context: &[u8; 32]) -> (Challenger, crate::challenger::ByteChallenger) {
+    let mut seed = settings::RNG_SEED.to_le_bytes().to_vec();
+    seed.extend_from_slice(context);
+    let inner = crate::challenger::ByteChallenger::new(seed);
+    let handle = inner.shared();
+    (Challenger::new(inner), handle)
 }
 
 /// The Merkle scheme of the base field, whose verifications `gate` selects.
@@ -111,8 +121,5 @@ pub fn setup_gated_config(
         NUM_RANDOM_CODEWORDS,
         StdRng::seed_from_u64(1),
     );
-    let mut transcript_seed = settings::RNG_SEED.to_le_bytes().to_vec();
-    transcript_seed.extend_from_slice(context);
-    let challenger = Challenger::from_hasher(transcript_seed, crate::hash::Keccak256);
-    SeedChainStarkConfig::new(pcs, challenger)
+    SeedChainStarkConfig::new(pcs, initial_challenger(context).0)
 }
