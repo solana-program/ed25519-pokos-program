@@ -180,13 +180,13 @@ fn a_chunk_past_the_end_or_from_a_stranger_is_rejected() {
 }
 
 #[test]
-fn verify_of_a_step_out_of_range_is_rejected() {
+fn a_step_out_of_order_or_range_is_rejected() {
     let f = Fixture::new();
     let accounts = f.initialized();
     f.run(
         &verify(&f.buffer, 1, None),
         &accounts,
-        &[custom(ProofError::UnexpectedStep)],
+        &[custom(ProofError::InvalidBufferState)],
     );
     f.run(
         &verify(&f.buffer, u16::MAX, None),
