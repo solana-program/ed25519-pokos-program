@@ -78,7 +78,7 @@ pub fn weights(shift: Val, zeta: Challenge) -> Option<Vec<Challenge>> {
 pub fn sparse_values(weights: &[Challenge]) -> Vec<Challenge> {
     let mut values = alloc::vec![Challenge::ZERO; SPARSE_COLUMNS];
     let (sparse, _) = parts();
-    for entry in sparse.chunks_exact(SPARSE_LEN) {
+    for entry in sparse.as_chunks::<SPARSE_LEN>().0 {
         let column = u16::from_le_bytes([entry[0], entry[1]]) as usize;
         let row = u16::from_le_bytes([entry[2], entry[3]]) as usize;
         let value = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
