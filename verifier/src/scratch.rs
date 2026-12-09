@@ -23,7 +23,8 @@ const CHALLENGE_LEN: usize = 16;
 const ZETA: usize = 0;
 const ALPHA_STARK: usize = ZETA + CHALLENGE_LEN;
 const ALPHA: usize = ALPHA_STARK + CHALLENGE_LEN;
-const BETAS: usize = ALPHA + CHALLENGE_LEN;
+const ACCUMULATOR: usize = ALPHA + CHALLENGE_LEN;
+const BETAS: usize = ACCUMULATOR + CHALLENGE_LEN;
 const INDICES: usize = BETAS + MAX_ROUNDS * CHALLENGE_LEN;
 /// Room for the saved state of one challenger, with its length.
 const SNAPSHOT_LEN: usize = 256;
@@ -80,6 +81,8 @@ pub enum Slot {
     AlphaStark,
     /// Batches the claimed openings.
     Alpha,
+    /// The running sum of the folded AIR constraints.
+    Accumulator,
 }
 
 /// Saves a challenge.
@@ -88,6 +91,7 @@ pub fn write_challenge(scratch: &mut [u8], slot: Slot, value: &Challenge) -> Res
         Slot::Zeta => ZETA,
         Slot::AlphaStark => ALPHA_STARK,
         Slot::Alpha => ALPHA,
+        Slot::Accumulator => ACCUMULATOR,
     };
     put_challenge(scratch.get_mut(at..).ok_or(Error::Scratch)?, value);
     Ok(())
@@ -99,6 +103,7 @@ pub fn read_challenge(scratch: &[u8], slot: Slot) -> Result<Challenge, Error> {
         Slot::Zeta => ZETA,
         Slot::AlphaStark => ALPHA_STARK,
         Slot::Alpha => ALPHA,
+        Slot::Accumulator => ACCUMULATOR,
     };
     get_challenge(scratch.get(at..).ok_or(Error::Scratch)?)
 }
@@ -273,4 +278,11 @@ pub fn read_periodic(scratch: &[u8], column: usize) -> Result<Challenge, Error> 
         return Err(Error::Scratch);
     }
     get_challenge(&scratch[PERIODIC + column * CHALLENGE_LEN..])
+}
+
+/// Reads the values of all the periodic columns at `zeta` back.
+pub fn read_periodics(scratch: &[u8]) -> Result<Vec<Challenge>, Error> {
+    (0..ed25519_pokos_air::PERIODIC_COLS)
+        .map(|column| read_periodic(scratch, column))
+        .collect()
 }

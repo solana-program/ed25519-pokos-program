@@ -10,6 +10,7 @@
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
 //! | next `2 + 16` | evaluates the periodic columns of the AIR at `zeta`: the weights, the sparse columns, then the table points one by one |
+//! | next `16 + 1` | folds one section of the AIR constraints into the accumulator; the last step compares it with the quotient |
 //!
 //! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
 //! is the only one that touches the transcript: the later steps take its challenges from the
@@ -33,6 +34,7 @@ use p3_merkle_tree::PrunedMerklePaths;
 use p3_uni_stark::{StarkGenericConfig, StarkVerifierTranscript};
 use p3_util::{log2_strict_usize, reverse_bits_len};
 
+use crate::air;
 use crate::config::{
     Challenge, ChallengeMmcs, Challenger, SeedChainStarkConfig, Val, ValMmcs, fri_parameters,
     initial_challenger, settings, setup_config, val_mmcs,
@@ -60,8 +62,10 @@ pub const OPENING_STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUN
 /// The steps that evaluate the periodic columns: the weights, the sparse columns, then one
 /// step for each point of the table.
 pub const PERIODIC_STEPS: usize = 2 + periodic::table_entries();
+/// The steps of the AIR constraints: one for each section, then the final comparison.
+pub const AIR_STEPS: usize = ed25519_pokos_air::EVAL_SECTIONS + 1;
 /// All the steps this module runs.
-pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS;
+pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
 
 const _: () = assert!(ROUNDS <= scratch::MAX_ROUNDS);
 
@@ -218,6 +222,10 @@ pub fn run(
     scratch: &mut [u8],
     step: usize,
 ) -> Result<(), Error> {
+    if step >= OPENING_STEPS + PERIODIC_STEPS {
+        let prepared = Prepared::new(commit_of_seed, public_key, context, proof, Need::Claims)?;
+        return air_step(&prepared, scratch, step - OPENING_STEPS - PERIODIC_STEPS);
+    }
     if step >= OPENING_STEPS {
         return periodic_step(context, scratch, step - OPENING_STEPS);
     }
@@ -551,6 +559,32 @@ fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<
             Ok(())
         }
     }
+}
+
+/// The last steps: folds the constraints of one section of the AIR into the accumulator, and
+/// then compares the accumulator with the quotient.
+#[inline(never)]
+fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), Error> {
+    let periodic = scratch::read_periodics(scratch)?;
+    let inputs = air::Inputs {
+        proof: &prepared.proof,
+        geometry: &prepared.geometry,
+        public_values: &prepared.public_values,
+        periodic: &periodic,
+        zeta: read_challenge(scratch, Slot::Zeta)?,
+        alpha: read_challenge(scratch, Slot::AlphaStark)?,
+    };
+    let accumulator = if step == 0 {
+        air::start()
+    } else {
+        read_challenge(scratch, Slot::Accumulator)?
+    };
+    if step == ed25519_pokos_air::EVAL_SECTIONS {
+        return air::finish(&inputs, accumulator).map_err(|_| Error::Rejected);
+    }
+    let accumulator =
+        air::eval_sections(&inputs, accumulator, step..step + 1).map_err(|_| Error::Malformed)?;
+    write_challenge(scratch, Slot::Accumulator, &accumulator)
 }
 
 /// The challenges the AIR constraints are checked at, once every step has passed.

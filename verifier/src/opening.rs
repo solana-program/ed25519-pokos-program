@@ -50,6 +50,9 @@ pub struct Geometry {
     pub init_trace_domain: Domain<SeedChainStarkConfig>,
     /// The domain of each quotient chunk, extended for zero knowledge.
     pub chunk_domains: Vec<Domain<SeedChainStarkConfig>>,
+    /// The domain of each quotient chunk before the extension, which the quotient is
+    /// recomposed over.
+    pub quotient_domains: Vec<Domain<SeedChainStarkConfig>>,
 }
 
 /// The commitments of the proof with the points they are opened at and the claimed values.
@@ -89,8 +92,8 @@ pub fn geometry(
             ),
             got: degree_bits + log_chunks,
         })?;
-    let chunk_domains = quotient_domain
-        .split_domains(NUM_QUOTIENT_CHUNKS)
+    let quotient_domains = quotient_domain.split_domains(NUM_QUOTIENT_CHUNKS);
+    let chunk_domains = quotient_domains
         .iter()
         .map(|domain| natural_domain(pcs, domain.size() << config.is_zk()))
         .collect();
@@ -119,6 +122,7 @@ pub fn geometry(
         trace_domain,
         init_trace_domain,
         chunk_domains,
+        quotient_domains,
     })
 }
 

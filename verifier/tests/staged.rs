@@ -43,3 +43,34 @@ fn a_flipped_byte_is_caught_by_some_step() {
         assert!(run_all(&f, &proof).is_err(), "byte {at} went unnoticed");
     }
 }
+
+#[test]
+fn a_wrong_accumulator_fails_the_final_comparison() {
+    use p3_field::PrimeCharacteristicRing;
+    use solana_ed25519_pokos_verifier::config::Challenge;
+    use solana_ed25519_pokos_verifier::scratch::{Slot, read_challenge, write_challenge};
+
+    let f = common::fixture();
+    let mut scratch = vec![0u8; scratch::LEN];
+    let run = |scratch: &mut Vec<u8>, step| {
+        staged::run(
+            &f.commit_of_seed,
+            &f.public_key,
+            &f.context,
+            &f.proof,
+            scratch,
+            step,
+        )
+    };
+    for step in 0..STEPS - 1 {
+        run(&mut scratch, step).unwrap();
+    }
+    let accumulator = read_challenge(&scratch, Slot::Accumulator).unwrap();
+    write_challenge(
+        &mut scratch,
+        Slot::Accumulator,
+        &(accumulator + Challenge::ONE),
+    )
+    .unwrap();
+    assert_eq!(run(&mut scratch, STEPS - 1), Err(staged::Error::Rejected));
+}

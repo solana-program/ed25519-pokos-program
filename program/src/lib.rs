@@ -211,18 +211,13 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
 
 /// Runs one step of the verification.
 ///
-/// The first [`staged::STEPS`] steps check the opening argument of the proof.  The step after
-/// them is for the AIR constraints, which are not written yet, so the program fails closed
-/// there.
+/// The steps check the opening argument of the proof, then its AIR constraints.
 fn run_verifier_step(
     statement: &Ed25519PokosStatement,
     scratch: &mut [u8],
     proof: &[u8],
     step: u16,
 ) -> ProgramResult {
-    if usize::from(step) >= staged::STEPS {
-        return Err(custom(ProofError::ProofVerificationFailed));
-    }
     staged::run(
         &statement.commit_of_seed,
         &statement.public_key,
@@ -241,7 +236,7 @@ fn run_verifier_step(
 }
 
 const _: () = assert!(solana_ed25519_pokos_verifier::scratch::LEN <= SCRATCH_LEN);
-const _: () = assert!(staged::STEPS + 1 == VERIFY_STEPS as usize);
+const _: () = assert!(staged::STEPS == VERIFY_STEPS as usize);
 
 /// Moves all lamports of `account` to `destination` and closes `account`.
 fn close_account(account: &mut AccountView, destination: &mut AccountView) -> ProgramResult {

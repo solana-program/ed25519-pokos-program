@@ -1,5 +1,5 @@
-//! The opening argument of a real proof, step by step on the real SBF binary, under the
-//! compute budget and heap of one transaction.
+//! A real proof, verified step by step on the real SBF binary, under the compute budget and
+//! heap of one transaction.
 //!
 //! Run `cargo build-sbf` first so that the binary is in `target/deploy`.
 
@@ -13,12 +13,11 @@ use solana_ed25519_pokos_interface::instruction::{
     write_proof,
 };
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
-use solana_ed25519_pokos_interface::state::{BufferStatus, ProofBufferHeader, proof_buffer_len};
+use solana_ed25519_pokos_interface::state::{
+    BufferStatus, ProofBufferHeader, ProofContextState, proof_buffer_len,
+};
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
-
-/// The steps that check the opening argument.
-const OPENING_STEPS: u16 = solana_ed25519_pokos_verifier::staged::STEPS as u16;
 
 struct Proof {
     statement: Ed25519PokosStatement,
@@ -48,7 +47,12 @@ fn mollusk() -> Mollusk {
     }
     let mut mollusk = Mollusk::new(&ID, "solana_ed25519_pokos_program");
     let mut budget = *mollusk.compute_budget();
-    budget.compute_unit_limit = u64::from(STEP_COMPUTE_UNIT_LIMIT);
+    // POKOS_UNLIMITED=1 lifts the limit, to measure a step that does not fit yet.
+    budget.compute_unit_limit = if std::env::var_os("POKOS_UNLIMITED").is_some() {
+        10_000_000_000
+    } else {
+        u64::from(STEP_COMPUTE_UNIT_LIMIT)
+    };
     budget.heap_size = STEP_HEAP_BYTES;
     mollusk.set_compute_budget(budget);
     mollusk
@@ -87,38 +91,45 @@ fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Vec<(Pubkey, Account)>
 }
 
 #[test]
-fn the_opening_argument_of_a_real_proof_verifies_within_one_transaction_per_step() {
+fn a_real_proof_verifies_within_one_transaction_per_step() {
     let mollusk = mollusk();
     let proof = real_proof();
     let (buffer, mut accounts) = uploaded(&mollusk, &proof);
+    let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    accounts.push((
+        state,
+        Account {
+            lamports: 1_000_000,
+            data: vec![0; ProofContextState::LEN],
+            owner: ID,
+            ..Account::default()
+        },
+    ));
+    accounts.push((authority, Account::default()));
 
     let mut most = 0;
-    for step in 0..OPENING_STEPS {
+    for step in 0..VERIFY_STEPS {
+        let last = step + 1 == VERIFY_STEPS;
         let result = mollusk.process_and_validate_instruction(
-            &verify(&buffer, step, None),
+            &verify(&buffer, step, last.then_some((&state, &authority))),
             &accounts,
             &[Check::success()],
         );
+        println!("step {step}: {} CU", result.compute_units_consumed);
         most = most.max(result.compute_units_consumed);
         accounts = result.resulting_accounts;
     }
     println!("most compute units in a step: {most}");
-    assert!(most <= u64::from(STEP_COMPUTE_UNIT_LIMIT));
+    if std::env::var_os("POKOS_UNLIMITED").is_none() {
+        assert!(most <= u64::from(STEP_COMPUTE_UNIT_LIMIT));
+    }
 
     let header: &ProofBufferHeader =
         bytemuck::from_bytes(&accounts[0].1.data[..ProofBufferHeader::LEN]);
-    assert_eq!(header.status(), Some(BufferStatus::Verifying));
-    assert_eq!(header.next_step(), OPENING_STEPS);
-
-    // Nothing checks the AIR constraints yet, so the last step fails closed.
-    mollusk.process_and_validate_instruction(
-        &verify(&buffer, OPENING_STEPS, None),
-        &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::ProofVerificationFailed.code(),
-        ))],
-    );
-    assert_eq!(VERIFY_STEPS, OPENING_STEPS + 1);
+    assert_eq!(header.status(), Some(BufferStatus::Verified));
+    let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();
+    assert_eq!(context.statement, proof.statement);
+    assert_eq!(context.context_state_authority.as_ref(), authority.as_ref());
 }
 
 #[test]
@@ -145,7 +156,7 @@ fn a_tampered_proof_is_rejected_by_some_step() {
     let (buffer, mut accounts) = uploaded(&mollusk, &proof);
 
     let mut rejected = false;
-    for step in 0..OPENING_STEPS {
+    for step in 0..VERIFY_STEPS {
         let result = mollusk.process_instruction(&verify(&buffer, step, None), &accounts);
         if result.program_result.is_err() {
             rejected = true;
