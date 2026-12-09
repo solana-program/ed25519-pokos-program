@@ -28,7 +28,7 @@ pub const NUM_RANDOM_CODEWORDS: usize = 4;
 type ByteHash = crate::hash::Keccak256;
 type FieldHash = SerializingHasher<ByteHash>;
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, DIGEST_BYTES>;
-pub type ValMmcs = MerkleTreeHidingMmcs<
+type InnerValMmcs = MerkleTreeHidingMmcs<
     Val,
     u8,
     FieldHash,
@@ -38,7 +38,10 @@ pub type ValMmcs = MerkleTreeHidingMmcs<
     DIGEST_BYTES,
     MERKLE_SALT_ELEMS,
 >;
-type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
+/// The Merkle scheme of the base field, whose batch verifications the verifier can run one
+/// at a time.
+pub type ValMmcs = crate::gate::Gated<InnerValMmcs>;
+pub type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
 pub type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
 type Dft = Radix2DitParallel<Val>;
 pub type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
@@ -63,16 +66,26 @@ pub mod settings {
 
 /// The configuration of the verifier, whose transcript starts from `context`.
 pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
+    setup_gated_config(context, crate::gate::Gate::all())
+}
+
+/// The Merkle scheme of the base field, whose verifications `gate` selects.
+pub fn val_mmcs(gate: alloc::sync::Arc<crate::gate::Gate>) -> ValMmcs {
     let byte_hash = crate::hash::Keccak256;
-    let field_hash = FieldHash::new(byte_hash);
-    let compress = MyCompress::new(byte_hash);
-    let val_mmcs = ValMmcs::new(
-        field_hash,
-        compress,
-        settings::MERKLE_CAP_HEIGHT,
-        StdRng::seed_from_u64(0),
-    );
-    let fri_params = FriParameters {
+    crate::gate::Gated::new(
+        InnerValMmcs::new(
+            FieldHash::new(byte_hash),
+            MyCompress::new(byte_hash),
+            settings::MERKLE_CAP_HEIGHT,
+            StdRng::seed_from_u64(0),
+        ),
+        gate,
+    )
+}
+
+/// The FRI parameters of the proof, over the Merkle scheme `val_mmcs`.
+pub fn fri_parameters(val_mmcs: &ValMmcs) -> FriParameters<ChallengeMmcs> {
+    FriParameters {
         log_blowup: settings::LOG_BLOWUP,
         log_final_poly_len: settings::LOG_FINAL_POLY_LEN,
         max_log_arity: settings::MAX_LOG_ARITY,
@@ -81,7 +94,16 @@ pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
         commit_proof_of_work_bits: settings::COMMIT_POW_BITS,
         query_proof_of_work_bits: settings::QUERY_POW_BITS,
         mmcs: ChallengeMmcs::new(val_mmcs.clone()),
-    };
+    }
+}
+
+/// The configuration of the verifier, whose Merkle verifications `gate` selects.
+pub fn setup_gated_config(
+    context: &[u8; 32],
+    gate: alloc::sync::Arc<crate::gate::Gate>,
+) -> SeedChainStarkConfig {
+    let val_mmcs = val_mmcs(gate);
+    let fri_params = fri_parameters(&val_mmcs);
     let pcs = Pcs::new(
         Dft::default(),
         val_mmcs,
@@ -91,6 +113,6 @@ pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
     );
     let mut transcript_seed = settings::RNG_SEED.to_le_bytes().to_vec();
     transcript_seed.extend_from_slice(context);
-    let challenger = Challenger::from_hasher(transcript_seed, byte_hash);
+    let challenger = Challenger::from_hasher(transcript_seed, crate::hash::Keccak256);
     SeedChainStarkConfig::new(pcs, challenger)
 }

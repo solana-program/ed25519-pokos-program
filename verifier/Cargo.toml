@@ -22,6 +22,7 @@ p3-matrix = { workspace = true }
 p3-merkle-tree = { workspace = true }
 p3-symmetric = { workspace = true }
 p3-uni-stark = { workspace = true }
+p3-util = { workspace = true }
 # Plonky3 is instrumented with tracing, whose level filter is a mutable static that SBF
 # cannot link.  Compiling the instrumentation out removes the reference.
 solana-define-syscall = "5"

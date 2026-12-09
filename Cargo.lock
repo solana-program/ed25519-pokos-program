@@ -2482,6 +2482,7 @@ dependencies = [
  "p3-merkle-tree",
  "p3-symmetric",
  "p3-uni-stark",
+ "p3-util",
  "rand 0.10.4",
  "solana-define-syscall 5.4.0",
  "tracing",

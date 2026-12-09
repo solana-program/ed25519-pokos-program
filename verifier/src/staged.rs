@@ -1,0 +1,512 @@
+//! The verification of the opening argument, in steps.
+//!
+//! A single check of the argument costs several times the compute budget of a transaction,
+//! so it is cut into steps that run in different transactions:
+//!
+//! | step | what it does |
+//! |------|--------------|
+//! | `0` | checks the shape of the proof, replays the Fiat-Shamir transcript and saves its challenges |
+//! | `1 ..= NUM_QUERIES` | for one query: reduces the opened rows, folds, and compares with the final polynomial |
+//! | next `3` | verifies the Merkle multi-proof of one input commitment |
+//! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
+//!
+//! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
+//! is the only one that touches the transcript: the later steps take its challenges from the
+//! scratch area, where only the program writes.  Every step but `0` decodes the proof again,
+//! which is the same bytes, because the proof is frozen once step `0` has begun.
+
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use p3_commit::{CommitmentOpening, MatrixOpening, Mmcs};
+use p3_field::{HornerIter, PrimeCharacteristicRing, TwoAdicField};
+use p3_fri::verifier::{fold_query, open_inputs};
+use p3_fri::{
+    BatchMultiOpening, FriFoldingStrategy, FriParameters, FriShape, PcsShape,
+    PcsVerifierTranscript, TwoAdicFriFolding, TwoAdicFriFoldingForMmcs, VerifierTranscript,
+    fold_schedule,
+};
+use p3_matrix::Dimensions;
+use p3_merkle_tree::PrunedMerklePaths;
+use p3_uni_stark::{StarkGenericConfig, StarkVerifierTranscript};
+use p3_util::{log2_strict_usize, reverse_bits_len};
+
+use crate::config::{
+    Challenge, ChallengeMmcs, Challenger, SeedChainStarkConfig, Val, ValMmcs, fri_parameters,
+    settings, setup_config, val_mmcs,
+};
+use crate::gate::Gate;
+use crate::opening::{Claims, Geometry, claims, geometry, stark_shape};
+use crate::proof::{SeedChainStarkProof, decode_proof};
+use crate::scratch::{self, Plan};
+
+/// The queries of the proof.
+pub const NUM_QUERIES: usize = settings::NUM_QUERIES;
+/// The input commitments: the random codewords, the trace and the quotient.
+pub const INPUT_BATCHES: usize = 3;
+/// The rounds of FRI folding of a proof.
+pub const ROUNDS: usize = 2;
+/// The steps of the opening argument.
+pub const STEPS: usize = 1 + NUM_QUERIES + INPUT_BATCHES + ROUNDS;
+
+const _: () = assert!(ROUNDS <= scratch::MAX_ROUNDS);
+
+/// Why a step failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The proof does not decode, or is not the shape of a proof of the program.
+    Malformed,
+    /// The proof does not verify.
+    Rejected,
+    /// The scratch area is too small, or holds what no step writes.
+    Scratch,
+    /// The step is not a step of the opening argument.
+    NoSuchStep,
+}
+
+type Folding = TwoAdicFriFoldingForMmcs<Val, ValMmcs>;
+fn extra_query_index_bits(folding: &Folding) -> usize {
+    <Folding as FriFoldingStrategy<Val, Challenge>>::extra_query_index_bits(folding)
+}
+
+type Fri = p3_fri::FriProof<Challenge, ChallengeMmcs, Val, Vec<BatchMultiOpening<Val, ValMmcs>>>;
+
+/// A proof, decoded and checked for shape, with what the steps derive from it.
+struct Prepared {
+    config: SeedChainStarkConfig,
+    proof: SeedChainStarkProof,
+    public_values: [Val; ed25519_pokos_air::PUBLIC_VALUE_COUNT],
+    geometry: Geometry,
+}
+
+impl Prepared {
+    #[inline(never)]
+    fn new(
+        commit_of_seed: &[u8; 64],
+        public_key: &[u8; 32],
+        context: &[u8; 32],
+        proof: &[u8],
+    ) -> Result<Box<Self>, Error> {
+        let proof = decode_proof(proof).ok_or(Error::Malformed)?;
+        let config = setup_config(context);
+        let public_values =
+            ed25519_pokos_air::public_values_from_statement(commit_of_seed, public_key);
+        let geometry = geometry(&config, &proof, &public_values).map_err(|_| Error::Malformed)?;
+        Ok(Box::new(Self {
+            config,
+            proof,
+            public_values,
+            geometry,
+        }))
+    }
+
+    fn fri(&self) -> &Fri {
+        &self.proof.opening_proof.1
+    }
+
+    /// The claims at `zeta`, with the random codewords' values joined to each opening.
+    fn claims(&self, zeta: Challenge, num_queries: usize) -> Result<Claims, Error> {
+        let mut claims = claims(&self.proof, &self.geometry, zeta).map_err(|_| Error::Rejected)?;
+        join_random_codewords(&mut claims, &self.proof.opening_proof.0, num_queries)?;
+        Ok(claims)
+    }
+}
+
+/// Joins to each opening the values of the random codewords that hide it.
+///
+/// This is what `HidingFriPcs::verify_with_preprocessing` does before it hands the claims
+/// to the opening argument, with the same shape checks.
+fn join_random_codewords(
+    claims: &mut Claims,
+    random: &[Vec<Vec<Vec<Challenge>>>],
+    num_queries: usize,
+) -> Result<(), Error> {
+    if random.len() != claims.len() {
+        return Err(Error::Malformed);
+    }
+    for (claim, random_round) in claims.iter_mut().zip(random) {
+        if random_round.len() != claim.matrices.len() {
+            return Err(Error::Malformed);
+        }
+        for (matrix, random_matrix) in claim.matrices.iter_mut().zip(random_round) {
+            // The mask must outnumber what the queries and the openings reveal.
+            let budget = (4 * matrix.points.len().max(1) + num_queries) * 2;
+            if matrix.domain.size() / 2 < budget || random_matrix.len() != matrix.points.len() {
+                return Err(Error::Malformed);
+            }
+            for (point, random_point) in matrix.points.iter_mut().zip(random_matrix) {
+                if random_point.len() != crate::config::NUM_RANDOM_CODEWORDS {
+                    return Err(Error::Malformed);
+                }
+                point.values.extend(random_point);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The folding schedule and heights that the claims fix.
+struct Schedule {
+    log_arities: Vec<usize>,
+    log_global_max_height: usize,
+    log_final_height: usize,
+}
+
+fn schedule(claims: &Claims, params: &FriParameters<ChallengeMmcs>) -> Result<Schedule, Error> {
+    let mut heights: Vec<usize> = claims
+        .iter()
+        .flat_map(|CommitmentOpening { matrices, .. }| {
+            matrices.iter().map(|MatrixOpening { domain, .. }| {
+                log2_strict_usize(domain.size()) + params.log_blowup
+            })
+        })
+        .collect();
+    heights.sort_unstable_by(|a, b| b.cmp(a));
+    heights.dedup();
+    let log_global_max_height = *heights.first().ok_or(Error::Malformed)?;
+    if log_global_max_height > Val::TWO_ADICITY {
+        return Err(Error::Malformed);
+    }
+    let log_final_height = params.log_blowup + params.log_final_poly_len;
+    let log_arities = fold_schedule(&heights, log_final_height, params.max_log_arity);
+    if log_arities.len() != ROUNDS {
+        return Err(Error::Malformed);
+    }
+    Ok(Schedule {
+        log_arities,
+        log_global_max_height,
+        log_final_height,
+    })
+}
+
+/// Checks the lengths of the proof's FRI part against the schedule.
+fn check_fri_shape(
+    fri: &Fri,
+    schedule: &Schedule,
+    params: &FriParameters<ChallengeMmcs>,
+) -> Result<(), Error> {
+    if fri.commit_phase_openings.len() != ROUNDS
+        || fri.commit_phase_commits.len() != ROUNDS
+        || fri.input_openings.len() != INPUT_BATCHES
+        || fri.final_poly.len() != params.final_poly_len()
+    {
+        return Err(Error::Malformed);
+    }
+    for (opening, &log_arity) in fri.commit_phase_openings.iter().zip(&schedule.log_arities) {
+        if opening.sibling_values.len() != NUM_QUERIES
+            || opening
+                .sibling_values
+                .iter()
+                .any(|siblings| siblings.len() != (1 << log_arity) - 1)
+        {
+            return Err(Error::Malformed);
+        }
+    }
+    for batch in &fri.input_openings {
+        if batch.opened_values.len() != NUM_QUERIES {
+            return Err(Error::Malformed);
+        }
+    }
+    Ok(())
+}
+
+/// Runs step `step` of the opening argument for the proof `proof` of the statement.
+///
+/// `scratch` is the area the steps share.
+pub fn run(
+    commit_of_seed: &[u8; 64],
+    public_key: &[u8; 32],
+    context: &[u8; 32],
+    proof: &[u8],
+    scratch: &mut [u8],
+    step: usize,
+) -> Result<(), Error> {
+    let prepared = Prepared::new(commit_of_seed, public_key, context, proof)?;
+    match step {
+        0 => plan(&prepared, scratch),
+        s if s <= NUM_QUERIES => query(&prepared, scratch, s - 1),
+        s if s <= NUM_QUERIES + INPUT_BATCHES => {
+            input_merkle(&prepared, scratch, s - 1 - NUM_QUERIES)
+        }
+        s if s < STEPS => round_merkle(&prepared, scratch, s - 1 - NUM_QUERIES - INPUT_BATCHES),
+        _ => Err(Error::NoSuchStep),
+    }
+}
+
+/// Step `0`: replays the transcript, as `verify` of `p3_uni_stark` and the polynomial
+/// commitment scheme below it do, and saves its challenges.
+#[inline(never)]
+fn plan(prepared: &Prepared, scratch: &mut [u8]) -> Result<(), Error> {
+    let Prepared {
+        config,
+        proof,
+        public_values,
+        ..
+    } = prepared;
+    let gate = Gate::none();
+    let mmcs = val_mmcs(gate);
+    let params = fri_parameters(&mmcs);
+
+    let mut challenger = config.initialise_challenger();
+    let mut transcript = StarkVerifierTranscript::<_, Val, Challenge>::new(
+        &mut challenger,
+        stark_shape(config, proof),
+    );
+    let alpha_stark = transcript
+        .constraint_phase(proof.commitments.trace.clone(), None, public_values)
+        .map_err(|_| Error::Rejected)?;
+    let zeta = transcript
+        .ood_phase(
+            proof.commitments.quotient_chunks.clone(),
+            proof.commitments.random.clone(),
+            proof.ood_pow_witness,
+        )
+        .map_err(|_| Error::Rejected)?;
+    let claims = prepared.claims(zeta, params.num_queries)?;
+    let schedule = schedule(&claims, &params)?;
+    check_fri_shape(prepared.fri(), &schedule, &params)?;
+
+    let replayed = transcript.delegate(|challenger| {
+        replay_opening_argument(&params, prepared.fri(), &claims, &schedule, challenger)
+    });
+    transcript.finish();
+    let (alpha, betas, indices) = replayed?;
+
+    Plan {
+        zeta,
+        alpha_stark,
+        alpha,
+        betas,
+        indices,
+    }
+    .write(scratch)
+}
+
+/// The transcript of the polynomial commitment scheme and of FRI inside it: the challenge that
+/// batches the claims, the folding challenges and the query indices.
+#[inline(never)]
+fn replay_opening_argument(
+    params: &FriParameters<ChallengeMmcs>,
+    fri: &Fri,
+    claims: &Claims,
+    schedule: &Schedule,
+    challenger: &mut Challenger,
+) -> Result<(Challenge, Vec<Challenge>, Vec<usize>), Error> {
+    let mut pcs_transcript = PcsVerifierTranscript::<Challenger, Val, Challenge>::new(
+        challenger,
+        PcsShape::from_claims(params, claims),
+    );
+    pcs_transcript
+        .claimed_openings(claims)
+        .map_err(|_| Error::Rejected)?;
+    let alpha = pcs_transcript
+        .batch_phase(Some(fri.batch_pow_witness))
+        .map_err(|_| Error::Rejected)?;
+    let folding: Folding = TwoAdicFriFolding(core::marker::PhantomData);
+    let low_degree_test = pcs_transcript.delegate(|challenger| {
+        let mut transcript = VerifierTranscript::<Challenger, Val, Challenge>::new(
+            challenger,
+            FriShape::with_schedule(
+                params,
+                schedule.log_arities.clone(),
+                schedule.log_global_max_height + extra_query_index_bits(&folding),
+            ),
+        );
+        let betas = transcript
+            .commit_rounds(&fri.commit_phase_commits, &fri.commit_pow_witnesses)
+            .map_err(|_| Error::Rejected)?;
+        let indices = transcript
+            .query_phase(&fri.final_poly, Some(fri.query_pow_witness))
+            .map_err(|_| Error::Rejected)?;
+        transcript.finish();
+        Ok::<_, Error>((betas, indices))
+    });
+    pcs_transcript.finish();
+    let (betas, indices) = low_degree_test?;
+    Ok((alpha, betas, indices))
+}
+
+/// The setup every step after `0` shares: the claims and the schedule, and the plan.
+#[inline(never)]
+fn resume(
+    prepared: &Prepared,
+    scratch: &[u8],
+    params: &FriParameters<ChallengeMmcs>,
+) -> Result<(Plan, Claims, Schedule), Error> {
+    let plan = Plan::read(scratch, ROUNDS)?;
+    let claims = prepared.claims(plan.zeta, params.num_queries)?;
+    let schedule = schedule(&claims, params)?;
+    Ok((plan, claims, schedule))
+}
+
+/// Steps `1 ..= NUM_QUERIES`: one query's arithmetic.
+///
+/// It reduces the rows that the query opened to one value for each height, folds them down
+/// the rounds, and compares the result with the final polynomial.  The rows it reconstructs
+/// on the way are saved, for the Merkle checks of the rounds to authenticate.
+#[inline(never)]
+fn query(prepared: &Prepared, scratch: &mut [u8], query: usize) -> Result<(), Error> {
+    // The Merkle checks are other steps' work.
+    let mmcs = val_mmcs(Gate::none());
+    let params = fri_parameters(&mmcs);
+    let (plan, claims, schedule) = resume(prepared, scratch, &params)?;
+    let fri = prepared.fri();
+
+    // The openings of this query alone.  Their proofs are not read, as no check runs.
+    let own_openings: Vec<BatchMultiOpening<Val, ValMmcs>> = fri
+        .input_openings
+        .iter()
+        .map(|batch| BatchMultiOpening {
+            opened_values: vec![batch.opened_values[query].clone()],
+            opening_proof: (
+                Vec::new(),
+                PrunedMerklePaths {
+                    sibling_hashes: Vec::new(),
+                },
+            ),
+        })
+        .collect();
+    let index = plan.indices[query];
+    let reduced = open_inputs(
+        &params,
+        schedule.log_global_max_height,
+        &[index],
+        &own_openings,
+        plan.alpha,
+        &mmcs,
+        &claims,
+    )
+    .map_err(|_| Error::Rejected)?
+    .pop()
+    .ok_or(Error::Rejected)?;
+
+    let folding: Folding = TwoAdicFriFolding(core::marker::PhantomData);
+    let mut domain_index = index >> extra_query_index_bits(&folding);
+    let mut group_indices = vec![Vec::new(); ROUNDS];
+    let mut rows = vec![Vec::new(); ROUNDS];
+    let folded = fold_query::<Folding, Val, Challenge, ChallengeMmcs>(
+        &folding,
+        query,
+        &mut domain_index,
+        &plan.betas,
+        &schedule.log_arities,
+        &fri.commit_phase_openings,
+        reduced,
+        schedule.log_global_max_height,
+        schedule.log_final_height,
+        &mut group_indices,
+        &mut rows,
+    )
+    .map_err(|_| Error::Rejected)?;
+
+    // The folded value must be the final polynomial's value at the query's point.
+    let x = Val::two_adic_generator(schedule.log_global_max_height)
+        .exp_u64(reverse_bits_len(domain_index, schedule.log_global_max_height) as u64);
+    let expected: Challenge = fri.final_poly.iter().copied().horner(x);
+    if expected != folded {
+        return Err(Error::Rejected);
+    }
+
+    for round in 0..ROUNDS {
+        let group_index = *group_indices[round].first().ok_or(Error::Rejected)?;
+        let row = rows[round]
+            .first()
+            .and_then(|matrices: &Vec<Vec<Challenge>>| matrices.first())
+            .ok_or(Error::Rejected)?;
+        scratch::write_row(scratch, query, round, group_index, row)?;
+    }
+    Ok(())
+}
+
+/// Steps after the queries: the Merkle multi-proof of the input commitment `batch`.
+#[inline(never)]
+fn input_merkle(prepared: &Prepared, scratch: &[u8], batch: usize) -> Result<(), Error> {
+    let mmcs = val_mmcs(Gate::all());
+    let params = fri_parameters(&mmcs);
+    let (plan, claims, schedule) = resume(prepared, scratch, &params)?;
+    let opening = &prepared.fri().input_openings[batch];
+    let claim = &claims[batch];
+
+    let heights: Vec<usize> = claim
+        .matrices
+        .iter()
+        .map(|matrix| matrix.domain.size() << params.log_blowup)
+        .collect();
+    let dimensions: Vec<Dimensions> = heights
+        .iter()
+        .zip(&claim.matrices)
+        .map(|(&height, matrix)| {
+            let first = matrix.points.first().ok_or(Error::Malformed)?;
+            Ok(Dimensions {
+                width: first.values.len(),
+                height,
+            })
+        })
+        .collect::<Result<_, Error>>()?;
+    if opening
+        .opened_values
+        .iter()
+        .any(|row| row.len() != claim.matrices.len())
+    {
+        return Err(Error::Malformed);
+    }
+    let tallest = *heights.iter().max().ok_or(Error::Malformed)?;
+    let bits_reduced = schedule.log_global_max_height - log2_strict_usize(tallest);
+    let indices: Vec<usize> = plan
+        .indices
+        .iter()
+        .map(|&index| index >> bits_reduced)
+        .collect();
+    mmcs.verify_multi_batch(
+        &claim.commitment,
+        &dimensions,
+        &indices,
+        &opening.opened_values,
+        &opening.opening_proof,
+    )
+    .map_err(|_| Error::Rejected)
+}
+
+/// The last steps: the Merkle multi-proof of the commitment of folding round `round`.
+#[inline(never)]
+fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(), Error> {
+    let mmcs = val_mmcs(Gate::all());
+    let params = fri_parameters(&mmcs);
+    let (_, _, schedule) = resume(prepared, scratch, &params)?;
+    let fri = prepared.fri();
+
+    let log_before: usize =
+        schedule.log_global_max_height - schedule.log_arities[..round].iter().sum::<usize>();
+    let log_arity = schedule.log_arities[round];
+    let dimensions = [Dimensions {
+        width: 1 << log_arity,
+        height: 1 << (log_before - log_arity),
+    }];
+    let mut group_indices = Vec::with_capacity(NUM_QUERIES);
+    let mut rows = Vec::with_capacity(NUM_QUERIES);
+    for query in 0..NUM_QUERIES {
+        let (group_index, row) = scratch::read_row(scratch, query, round, 1 << log_arity)?;
+        group_indices.push(group_index);
+        rows.push(vec![row]);
+    }
+    params
+        .mmcs
+        .verify_multi_batch(
+            &fri.commit_phase_commits[round],
+            &dimensions,
+            &group_indices,
+            &rows,
+            &fri.commit_phase_openings[round].opening_proof,
+        )
+        .map_err(|_| Error::Rejected)
+}
+
+/// The challenges the AIR constraints are checked at, once every step has passed.
+pub fn challenges(scratch: &[u8]) -> Result<crate::opening::Challenges, Error> {
+    let plan = Plan::read(scratch, ROUNDS)?;
+    Ok(crate::opening::Challenges {
+        alpha: plan.alpha_stark,
+        zeta: plan.zeta,
+    })
+}
