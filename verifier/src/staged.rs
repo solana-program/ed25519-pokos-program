@@ -6,7 +6,7 @@
 //! | step | what it does |
 //! |------|--------------|
 //! | `0` | checks the shape of the proof, replays the Fiat-Shamir transcript and saves its challenges |
-//! | `1 ..= NUM_QUERIES` | for one query: reduces the opened rows, folds, and compares with the final polynomial |
+//! | next `QUERY_STEPS` | for two queries each: reduces the opened rows, folds, and compares with the final polynomial |
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
 //! | next `16` | evaluates the periodic columns of the AIR at `zeta`, one point of the base-point table per step; the first also computes the weights |
@@ -57,8 +57,12 @@ pub const ROUNDS: usize = 2;
 /// The steps of the opening argument.
 /// The steps that replay the transcript: of the STARK, of the commitment scheme and of FRI.
 pub const PLAN_STEPS: usize = 3;
+/// The queries that one step takes: its fixed cost is shared, and two fit in the budget.
+const QUERIES_PER_STEP: usize = 2;
+/// The steps that check the queries' arithmetic.
+pub const QUERY_STEPS: usize = NUM_QUERIES.div_ceil(QUERIES_PER_STEP);
 /// The steps of the opening argument.
-pub const OPENING_STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUNDS;
+pub const OPENING_STEPS: usize = PLAN_STEPS + QUERY_STEPS + INPUT_BATCHES + ROUNDS;
 /// The steps that evaluate the periodic columns: one for each point of the table, the first
 /// of which also computes the weights and the columns before the table.
 pub const PERIODIC_STEPS: usize = periodic::table_entries();
@@ -255,11 +259,17 @@ pub fn run(
     if step >= OPENING_STEPS {
         return periodic_step(context, scratch, step - OPENING_STEPS);
     }
-    const QUERIES: usize = PLAN_STEPS + NUM_QUERIES;
+    const QUERIES: usize = PLAN_STEPS + QUERY_STEPS;
     const INPUTS: usize = QUERIES + INPUT_BATCHES;
     let need = match step {
         s if s < PLAN_STEPS => Need::Claims,
-        s if s < QUERIES => Need::Rows,
+        s if s < QUERIES => {
+            let first = (s - PLAN_STEPS) * QUERIES_PER_STEP;
+            Need::Queries {
+                first,
+                end: (first + QUERIES_PER_STEP).min(NUM_QUERIES),
+            }
+        }
         s if s < INPUTS => Need::InputBatch(s - QUERIES),
         s if s < OPENING_STEPS => Need::Round(s - INPUTS),
         _ => return Err(Error::NoSuchStep),
@@ -269,7 +279,14 @@ pub fn run(
         0 => plan_stark(&prepared, context, scratch),
         1 => plan_pcs(&prepared, scratch),
         2 => plan_fri(&prepared, scratch),
-        s if s < QUERIES => query(&prepared, scratch, s - PLAN_STEPS),
+        s if s < QUERIES => {
+            let first = (s - PLAN_STEPS) * QUERIES_PER_STEP;
+            queries(
+                &prepared,
+                scratch,
+                first..(first + QUERIES_PER_STEP).min(NUM_QUERIES),
+            )
+        }
         s if s < INPUTS => input_merkle(&prepared, scratch, s - QUERIES),
         s => round_merkle(&prepared, scratch, s - INPUTS),
     }
@@ -391,7 +408,11 @@ fn resume(
 /// the rounds, and compares the result with the final polynomial.  The rows it reconstructs
 /// on the way are saved, for the Merkle checks of the rounds to authenticate.
 #[inline(never)]
-fn query(prepared: &Prepared, scratch: &mut [u8], query: usize) -> Result<(), Error> {
+fn queries(
+    prepared: &Prepared,
+    scratch: &mut [u8],
+    queries: core::ops::Range<usize>,
+) -> Result<(), Error> {
     // The Merkle checks are other steps' work.
     let mmcs = val_mmcs(Gate::none());
     let params = fri_parameters(&mmcs);
@@ -409,68 +430,70 @@ fn query(prepared: &Prepared, scratch: &mut [u8], query: usize) -> Result<(), Er
         return Err(Error::Malformed);
     }
 
-    // The openings of this query alone.  Their proofs are not read, as no check runs.
-    let own_openings: Vec<BatchMultiOpening<Val, ValMmcs>> = fri
-        .input_openings
-        .iter()
-        .map(|batch| BatchMultiOpening {
-            opened_values: vec![batch.opened_values[query].clone()],
-            opening_proof: (
-                Vec::new(),
-                PrunedMerklePaths {
-                    sibling_hashes: Vec::new(),
-                },
-            ),
-        })
-        .collect();
-    let index = plan.indices[query];
-    let reduced = open_inputs(
-        &params,
-        schedule.log_global_max_height,
-        &[index],
-        &own_openings,
-        plan.alpha,
-        &mmcs,
-        &claims,
-    )
-    .map_err(|_| Error::Rejected)?
-    .pop()
-    .ok_or(Error::Rejected)?;
+    for query in queries {
+        // The openings of this query alone.  Their proofs are not read, as no check runs.
+        let own_openings: Vec<BatchMultiOpening<Val, ValMmcs>> = fri
+            .input_openings
+            .iter()
+            .map(|batch| BatchMultiOpening {
+                opened_values: vec![batch.opened_values[query].clone()],
+                opening_proof: (
+                    Vec::new(),
+                    PrunedMerklePaths {
+                        sibling_hashes: Vec::new(),
+                    },
+                ),
+            })
+            .collect();
+        let index = plan.indices[query];
+        let reduced = open_inputs(
+            &params,
+            schedule.log_global_max_height,
+            &[index],
+            &own_openings,
+            plan.alpha,
+            &mmcs,
+            &claims,
+        )
+        .map_err(|_| Error::Rejected)?
+        .pop()
+        .ok_or(Error::Rejected)?;
 
-    let folding: Folding = TwoAdicFriFolding(core::marker::PhantomData);
-    let mut domain_index = index >> extra_query_index_bits(&folding);
-    let mut group_indices = vec![Vec::new(); ROUNDS];
-    let mut rows = vec![Vec::new(); ROUNDS];
-    let folded = fold_query::<Folding, Val, Challenge, ChallengeMmcs>(
-        &folding,
-        query,
-        &mut domain_index,
-        &plan.betas,
-        &schedule.log_arities,
-        &fri.commit_phase_openings,
-        reduced,
-        schedule.log_global_max_height,
-        schedule.log_final_height,
-        &mut group_indices,
-        &mut rows,
-    )
-    .map_err(|_| Error::Rejected)?;
+        let folding: Folding = TwoAdicFriFolding(core::marker::PhantomData);
+        let mut domain_index = index >> extra_query_index_bits(&folding);
+        let mut group_indices = vec![Vec::new(); ROUNDS];
+        let mut rows = vec![Vec::new(); ROUNDS];
+        let folded = fold_query::<Folding, Val, Challenge, ChallengeMmcs>(
+            &folding,
+            query,
+            &mut domain_index,
+            &plan.betas,
+            &schedule.log_arities,
+            &fri.commit_phase_openings,
+            reduced,
+            schedule.log_global_max_height,
+            schedule.log_final_height,
+            &mut group_indices,
+            &mut rows,
+        )
+        .map_err(|_| Error::Rejected)?;
 
-    // The folded value must be the final polynomial's value at the query's point.
-    let x = Val::two_adic_generator(schedule.log_global_max_height)
-        .exp_u64(reverse_bits_len(domain_index, schedule.log_global_max_height) as u64);
-    let expected: Challenge = fri.final_poly.iter().copied().horner(x);
-    if expected != folded {
-        return Err(Error::Rejected);
-    }
+        // The folded value must be the final polynomial's value at the query's point.
+        let x = Val::two_adic_generator(schedule.log_global_max_height)
+            .exp_u64(reverse_bits_len(domain_index, schedule.log_global_max_height) as u64);
+        let expected: Challenge = fri.final_poly.iter().copied().horner(x);
+        if expected != folded {
+            return Err(Error::Rejected);
+        }
 
-    for round in 0..ROUNDS {
-        let group_index = *group_indices[round].first().ok_or(Error::Rejected)?;
-        let row = rows[round]
-            .first()
-            .and_then(|matrices: &Vec<Vec<Challenge>>| matrices.first())
-            .ok_or(Error::Rejected)?;
-        scratch::write_row(scratch, query, round, group_index, row)?;
+        for round in 0..ROUNDS {
+            let group_index = *group_indices[round].first().ok_or(Error::Rejected)?;
+            let row = rows[round]
+                .first()
+                .and_then(|matrices: &Vec<Vec<Challenge>>| matrices.first())
+                .ok_or(Error::Rejected)?;
+            scratch::write_row(scratch, query, round, group_index, row)?;
+        }
     }
     Ok(())
 }

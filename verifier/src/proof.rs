@@ -97,9 +97,10 @@ struct WireStepSiblings {
 pub enum Need {
     /// The commitments and the claimed values, with no opening of any commitment.
     Claims,
-    /// The claimed values, the rows every query opened and the sibling values of every
-    /// folding round, with no Merkle proof.
-    Rows,
+    /// The claimed values, the rows that the queries `first..end` opened and their sibling
+    /// values in every folding round, with no Merkle proof.  The other queries' rows are
+    /// left empty.
+    Queries { first: usize, end: usize },
     /// The claimed values and one input commitment's rows and Merkle proof.
     InputBatch(usize),
     /// The claimed values and one folding round's sibling values and Merkle proof.
@@ -237,10 +238,12 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
                         ),
                     }
                 }
-                Need::Rows => {
+                Need::Queries { first, end } => {
                     let rows: WireInputRows = wincode::deserialize(wire).ok()?;
                     BatchMultiOpening {
-                        opened_values: try_map3(&rows.opened_values, val_from_wire)?,
+                        opened_values: pick(&rows.opened_values, first..end, |matrices| {
+                            try_map2(matrices, val_from_wire)
+                        })?,
                         ..empty_opening()
                     }
                 }
@@ -266,10 +269,12 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
             Some(match need {
                 Need::All => full_round(wire)?,
                 Need::Round(wanted) if wanted == round => full_round(wire)?,
-                Need::Rows => {
+                Need::Queries { first, end } => {
                     let step: WireStepSiblings = wincode::deserialize(wire).ok()?;
                     CommitPhaseMultiStep {
-                        sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
+                        sibling_values: pick(&step.sibling_values, first..end, |row| {
+                            try_map(row, challenge_from_wire)
+                        })?,
                         ..empty
                     }
                 }
@@ -350,6 +355,26 @@ fn cap_from_wire(cap: &WireCap) -> Option<MerkleCap<Val, WireDigest>> {
 
 fn try_map<A, B>(items: &[A], f: impl Fn(&A) -> Option<B>) -> Option<Vec<B>> {
     items.iter().map(f).collect()
+}
+
+/// Converts the items of `items` in `wanted` with `f` and leaves the others empty, so that the
+/// result still has an item for every query.
+fn pick<A, B: Default>(
+    items: &[A],
+    wanted: core::ops::Range<usize>,
+    f: impl Fn(&A) -> Option<B>,
+) -> Option<Vec<B>> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            if wanted.contains(&i) {
+                f(item)
+            } else {
+                Some(B::default())
+            }
+        })
+        .collect()
 }
 
 fn try_map2<A, B>(items: &[Vec<A>], f: impl Fn(&A) -> Option<B> + Copy) -> Option<Vec<Vec<B>>> {
