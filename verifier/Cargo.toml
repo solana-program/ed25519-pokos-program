@@ -1,0 +1,28 @@
+[package]
+name = "solana-ed25519-pokos-verifier"
+description = "A resumable no_std verifier of Ed25519 POKOS STARK proofs, sized for Solana's compute budget"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+
+[dependencies]
+ed25519-pokos-air = { workspace = true }
+p3-air = { workspace = true }
+p3-challenger = { workspace = true }
+p3-commit = { workspace = true }
+p3-dft = { workspace = true }
+p3-field = { workspace = true }
+p3-fri = { workspace = true }
+p3-keccak = { workspace = true }
+p3-koala-bear = { workspace = true }
+p3-matrix = { workspace = true }
+p3-merkle-tree = { workspace = true }
+p3-symmetric = { workspace = true }
+p3-uni-stark = { workspace = true }
+rand = { version = "0.10.2", default-features = false, features = ["std_rng"] }
+
+[lints]
+workspace = true
