@@ -159,17 +159,21 @@ fn write_proof(
 }
 
 fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> ProgramResult {
-    let [buffer, rest @ ..] = accounts else {
+    let [buffer, buffer_authority, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     check_owner(buffer, program_id)?;
     check_writable(buffer)?;
+    check_signer(buffer_authority)?;
     if step >= VERIFY_STEPS {
         return Err(custom(ProofError::UnexpectedStep));
     }
 
     let mut data = buffer.try_borrow_mut()?;
     let header = read_header(&data)?;
+    if header.authority != *buffer_authority.address() {
+        return Err(ProgramError::IncorrectAuthority);
+    }
     match header.status() {
         Some(BufferStatus::Uploading) if step == 0 => {}
         Some(BufferStatus::Verifying) => {}

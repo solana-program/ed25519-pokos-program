@@ -90,10 +90,12 @@ pub enum ProofInstruction {
     ///
     /// Accounts:
     ///   0. `[writable]` The proof buffer.
+    ///   1. `[signer]` The buffer's authority.  Without this, anyone could run the last step
+    ///      of somebody else's proof and choose the owner of its context state.
     ///
     /// The last step also takes
-    ///   1. `[writable]` The context state account to fill in.
-    ///   2. `[]` The context state authority.
+    ///   2. `[writable]` The context state account to fill in.
+    ///   3. `[]` The context state authority.
     ///
     /// Data: the number of the step, which must be the buffer's next step.
     Verify { step: u16 },
@@ -242,10 +244,14 @@ mod builders {
     /// last step.
     pub fn verify(
         buffer: &Address,
+        buffer_authority: &Address,
         step: u16,
         context_state: Option<(&Address, &Address)>,
     ) -> Instruction {
-        let mut accounts = alloc::vec![AccountMeta::new(*buffer, false)];
+        let mut accounts = alloc::vec![
+            AccountMeta::new(*buffer, false),
+            AccountMeta::new_readonly(*buffer_authority, true),
+        ];
         if let Some((state, authority)) = context_state {
             accounts.push(AccountMeta::new(*state, false));
             accounts.push(AccountMeta::new_readonly(*authority, false));

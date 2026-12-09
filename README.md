@@ -85,8 +85,9 @@ program tests load `target/deploy/*.so`, which `make test` builds first.  Tests 
 
 ## Security notes
 
-* A buffer is bound to its authority: only the authority writes and closes it, and nobody can
-  write after step 0.
+* A buffer is bound to its authority: only the authority writes, runs the steps and closes it, and
+  nobody can write after step 0.  Running the steps needs the signature too, so nobody can
+  take over the last step and pick the owner of the context state.
 * The statement is fixed at initialization and the verifier derives the public values from
   it; the proof cannot choose them.
 * Verification is only as sound as the parameters: 9 queries, 12 bits of proof of work and a

@@ -59,7 +59,7 @@ fn mollusk() -> Mollusk {
 }
 
 /// The accounts after the proof has been uploaded to a buffer.
-fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Vec<(Pubkey, Account)>) {
+fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
     let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let mut accounts = vec![
         (
@@ -87,14 +87,14 @@ fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Vec<(Pubkey, Account)>
             .process_and_validate_instruction(&ix, &accounts, &[Check::success()])
             .resulting_accounts;
     }
-    (buffer, accounts)
+    (buffer, authority, accounts)
 }
 
 #[test]
 fn a_real_proof_verifies_within_one_transaction_per_step() {
     let mollusk = mollusk();
     let proof = real_proof();
-    let (buffer, mut accounts) = uploaded(&mollusk, &proof);
+    let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
     let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     accounts.push((
         state,
@@ -111,7 +111,12 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
     for step in 0..VERIFY_STEPS {
         let last = step + 1 == VERIFY_STEPS;
         let result = mollusk.process_and_validate_instruction(
-            &verify(&buffer, step, last.then_some((&state, &authority))),
+            &verify(
+                &buffer,
+                &buffer_authority,
+                step,
+                last.then_some((&state, &authority)),
+            ),
             &accounts,
             &[Check::success()],
         );
@@ -136,9 +141,9 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
 fn a_step_cannot_be_skipped() {
     let mollusk = mollusk();
     let proof = real_proof();
-    let (buffer, accounts) = uploaded(&mollusk, &proof);
+    let (buffer, buffer_authority, accounts) = uploaded(&mollusk, &proof);
     mollusk.process_and_validate_instruction(
-        &verify(&buffer, 1, None),
+        &verify(&buffer, &buffer_authority, 1, None),
         &accounts,
         &[Check::err(ProgramError::Custom(
             ProofError::InvalidBufferState.code(),
@@ -153,11 +158,12 @@ fn a_tampered_proof_is_rejected_by_some_step() {
     // A byte of the commit-phase openings, which only the last steps read in full.
     let at = proof.bytes.len() - 5_000;
     proof.bytes[at] ^= 1;
-    let (buffer, mut accounts) = uploaded(&mollusk, &proof);
+    let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
 
     let mut rejected = false;
     for step in 0..VERIFY_STEPS {
-        let result = mollusk.process_instruction(&verify(&buffer, step, None), &accounts);
+        let result =
+            mollusk.process_instruction(&verify(&buffer, &buffer_authority, step, None), &accounts);
         if result.program_result.is_err() {
             rejected = true;
             break;
@@ -165,4 +171,74 @@ fn a_tampered_proof_is_rejected_by_some_step() {
         accounts = result.resulting_accounts;
     }
     assert!(rejected);
+}
+
+#[test]
+fn a_proof_is_frozen_once_the_first_step_ran() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let (buffer, authority, accounts) = uploaded(&mollusk, &proof);
+    let accounts = mollusk
+        .process_and_validate_instruction(
+            &verify(&buffer, &authority, 0, None),
+            &accounts,
+            &[Check::success()],
+        )
+        .resulting_accounts;
+    let write = write_proof(&buffer, &authority, &[0; 8]).remove(0);
+    mollusk.process_and_validate_instruction(
+        &write,
+        &accounts,
+        &[Check::err(ProgramError::Custom(
+            ProofError::InvalidBufferState.code(),
+        ))],
+    );
+    // Step 0 cannot run twice either.
+    mollusk.process_and_validate_instruction(
+        &verify(&buffer, &authority, 0, None),
+        &accounts,
+        &[Check::err(ProgramError::Custom(
+            ProofError::UnexpectedStep.code(),
+        ))],
+    );
+}
+
+#[test]
+fn the_context_state_must_be_empty() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
+    let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let mut used = vec![0; ProofContextState::LEN];
+    used[0] = 1;
+    accounts.push((
+        state,
+        Account {
+            lamports: 1_000_000,
+            data: used,
+            owner: ID,
+            ..Account::default()
+        },
+    ));
+    accounts.push((authority, Account::default()));
+    for step in 0..VERIFY_STEPS {
+        let last = step + 1 == VERIFY_STEPS;
+        let ix = verify(
+            &buffer,
+            &buffer_authority,
+            step,
+            last.then_some((&state, &authority)),
+        );
+        if last {
+            mollusk.process_and_validate_instruction(
+                &ix,
+                &accounts,
+                &[Check::err(ProgramError::InvalidAccountData)],
+            );
+        } else {
+            accounts = mollusk
+                .process_and_validate_instruction(&ix, &accounts, &[Check::success()])
+                .resulting_accounts;
+        }
+    }
 }

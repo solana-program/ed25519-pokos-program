@@ -8,7 +8,8 @@ use solana_account::Account;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
-    close_context_state, close_proof_buffer, initialize_proof_buffer, verify, write_proof,
+    MAX_CHUNK_LEN, close_context_state, close_proof_buffer, initialize_proof_buffer, verify,
+    write_proof,
 };
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
@@ -184,12 +185,12 @@ fn a_step_out_of_order_or_range_is_rejected() {
     let f = Fixture::new();
     let accounts = f.initialized();
     f.run(
-        &verify(&f.buffer, 1, None),
+        &verify(&f.buffer, &f.authority, 1, None),
         &accounts,
         &[custom(ProofError::InvalidBufferState)],
     );
     f.run(
-        &verify(&f.buffer, u16::MAX, None),
+        &verify(&f.buffer, &f.authority, u16::MAX, None),
         &accounts,
         &[custom(ProofError::UnexpectedStep)],
     );
@@ -250,4 +251,53 @@ fn context_state_closes_only_for_its_authority() {
         &accounts,
         &[Check::err(ProgramError::IncorrectAuthority)],
     );
+}
+
+#[test]
+fn only_the_authority_runs_a_step() {
+    let f = Fixture::new();
+    let mut accounts = f.initialized();
+    let stranger = Pubkey::new_unique();
+    accounts[1] = (stranger, wallet());
+    f.run(
+        &verify(&f.buffer, &stranger, 0, None),
+        &accounts,
+        &[Check::err(ProgramError::IncorrectAuthority)],
+    );
+
+    // The authority's address without its signature is not enough.
+    let mut ix = verify(&f.buffer, &f.authority, 0, None);
+    ix.accounts[1].is_signer = false;
+    let accounts = f.initialized();
+    f.run(
+        &ix,
+        &accounts,
+        &[Check::err(ProgramError::MissingRequiredSignature)],
+    );
+}
+
+#[test]
+fn a_chunk_of_the_largest_size_is_written() {
+    let f = Fixture::new();
+    let proof_len = 2 * MAX_CHUNK_LEN + 1;
+    let init = initialize_proof_buffer(&f.buffer, &f.authority, statement(), proof_len as u32);
+    let accounts = f
+        .run(
+            &init,
+            &[
+                (f.buffer, owned(proof_buffer_len(proof_len))),
+                (f.authority, wallet()),
+            ],
+            &[Check::success()],
+        )
+        .resulting_accounts;
+    let proof: Vec<u8> = (0..proof_len).map(|i| (i % 253) as u8).collect();
+    let writes = write_proof(&f.buffer, &f.authority, &proof);
+    assert_eq!(writes.len(), 3);
+    let mut accounts = accounts;
+    for ix in &writes {
+        accounts = f.run(ix, &accounts, &[Check::success()]).resulting_accounts;
+    }
+    let start = ProofBufferHeader::LEN + SCRATCH_LEN;
+    assert_eq!(&accounts[0].1.data[start..], &proof[..]);
 }
