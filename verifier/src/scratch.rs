@@ -32,8 +32,13 @@ const ROWS: usize = SNAPSHOTS + 2 * SNAPSHOT_LEN;
 /// One row of one round of one query: its group index, then the values.
 const SLOT_LEN: usize = 4 + MAX_ARITY * CHALLENGE_LEN;
 
+/// The Lagrange weights of the trace rows at `zeta`.
+const WEIGHTS: usize = ROWS + settings::NUM_QUERIES * MAX_ROUNDS * SLOT_LEN;
+/// The periodic columns at `zeta`.
+const PERIODIC: usize = WEIGHTS + ed25519_pokos_air::TRACE_ROWS * CHALLENGE_LEN;
+
 /// The bytes the scratch area must have.
-pub const LEN: usize = ROWS + settings::NUM_QUERIES * MAX_ROUNDS * SLOT_LEN;
+pub const LEN: usize = PERIODIC + ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN;
 
 /// The challenges that the transcript yields, which every later step needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,4 +229,48 @@ pub fn read_row(
         .map(|i| get_challenge(&scratch[at + 4 + i * CHALLENGE_LEN..]))
         .collect::<Result<_, _>>()?;
     Ok((group_index, row))
+}
+
+/// Saves the Lagrange weights of the trace rows.
+pub fn write_weights(scratch: &mut [u8], weights: &[Challenge]) -> Result<(), Error> {
+    if scratch.len() < LEN || weights.len() != ed25519_pokos_air::TRACE_ROWS {
+        return Err(Error::Scratch);
+    }
+    for (i, weight) in weights.iter().enumerate() {
+        put_challenge(&mut scratch[WEIGHTS + i * CHALLENGE_LEN..], weight);
+    }
+    Ok(())
+}
+
+/// The saved weights as bytes: the four canonical coefficients of each row.
+pub fn weight_bytes(scratch: &[u8]) -> Result<&[u8], Error> {
+    scratch
+        .get(WEIGHTS..PERIODIC)
+        .filter(|_| scratch.len() >= LEN)
+        .ok_or(Error::Scratch)
+}
+
+/// Reads the saved weights back.
+pub fn read_weights(scratch: &[u8]) -> Result<Vec<Challenge>, Error> {
+    weight_bytes(scratch)?
+        .chunks(CHALLENGE_LEN)
+        .map(get_challenge)
+        .collect()
+}
+
+/// Saves the value of periodic column `column` at `zeta`.
+pub fn write_periodic(scratch: &mut [u8], column: usize, value: &Challenge) -> Result<(), Error> {
+    if scratch.len() < LEN || column >= ed25519_pokos_air::PERIODIC_COLS {
+        return Err(Error::Scratch);
+    }
+    put_challenge(&mut scratch[PERIODIC + column * CHALLENGE_LEN..], value);
+    Ok(())
+}
+
+/// Reads the value of periodic column `column` at `zeta` back.
+pub fn read_periodic(scratch: &[u8], column: usize) -> Result<Challenge, Error> {
+    if scratch.len() < LEN || column >= ed25519_pokos_air::PERIODIC_COLS {
+        return Err(Error::Scratch);
+    }
+    get_challenge(&scratch[PERIODIC + column * CHALLENGE_LEN..])
 }

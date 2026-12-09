@@ -9,6 +9,7 @@
 //! | `1 ..= NUM_QUERIES` | for one query: reduces the opened rows, folds, and compares with the final polynomial |
 //! | next `3` | verifies the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
+//! | next `2 + 16` | evaluates the periodic columns of the AIR at `zeta`: the weights, the sparse columns, then the table points one by one |
 //!
 //! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
 //! is the only one that touches the transcript: the later steps take its challenges from the
@@ -29,7 +30,7 @@ use p3_fri::{
 };
 use p3_matrix::Dimensions;
 use p3_merkle_tree::PrunedMerklePaths;
-use p3_uni_stark::StarkVerifierTranscript;
+use p3_uni_stark::{StarkGenericConfig, StarkVerifierTranscript};
 use p3_util::{log2_strict_usize, reverse_bits_len};
 
 use crate::config::{
@@ -38,6 +39,7 @@ use crate::config::{
 };
 use crate::gate::Gate;
 use crate::opening::{Claims, Geometry, claims, geometry, stark_shape};
+use crate::periodic;
 use crate::proof::{Need, SeedChainStarkProof, decode_parts};
 use crate::scratch::{
     self, Plan, Slot, Snapshot, read_challenge, read_snapshot, write_challenge, write_folding,
@@ -53,7 +55,13 @@ pub const ROUNDS: usize = 2;
 /// The steps of the opening argument.
 /// The steps that replay the transcript: of the STARK, of the commitment scheme and of FRI.
 pub const PLAN_STEPS: usize = 3;
-pub const STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUNDS;
+/// The steps of the opening argument.
+pub const OPENING_STEPS: usize = PLAN_STEPS + NUM_QUERIES + INPUT_BATCHES + ROUNDS;
+/// The steps that evaluate the periodic columns: the weights, the sparse columns, then one
+/// step for each point of the table.
+pub const PERIODIC_STEPS: usize = 2 + periodic::table_entries();
+/// All the steps this module runs.
+pub const STEPS: usize = OPENING_STEPS + PERIODIC_STEPS;
 
 const _: () = assert!(ROUNDS <= scratch::MAX_ROUNDS);
 
@@ -210,13 +218,16 @@ pub fn run(
     scratch: &mut [u8],
     step: usize,
 ) -> Result<(), Error> {
+    if step >= OPENING_STEPS {
+        return periodic_step(context, scratch, step - OPENING_STEPS);
+    }
     const QUERIES: usize = PLAN_STEPS + NUM_QUERIES;
     const INPUTS: usize = QUERIES + INPUT_BATCHES;
     let need = match step {
         s if s < PLAN_STEPS => Need::Claims,
         s if s < QUERIES => Need::Rows,
         s if s < INPUTS => Need::InputBatch(s - QUERIES),
-        s if s < STEPS => Need::Round(s - INPUTS),
+        s if s < OPENING_STEPS => Need::Round(s - INPUTS),
         _ => return Err(Error::NoSuchStep),
     };
     let prepared = Prepared::new(commit_of_seed, public_key, context, proof, need)?;
@@ -511,6 +522,35 @@ fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(),
             &fri.commit_phase_openings[round].opening_proof,
         )
         .map_err(|_| Error::Rejected)
+}
+
+/// The steps after the opening argument: evaluates the periodic columns at `zeta`.
+#[inline(never)]
+fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<(), Error> {
+    match step {
+        0 => {
+            let zeta = read_challenge(scratch, Slot::Zeta)?;
+            let config = setup_config(context);
+            let domain = <crate::config::Pcs as p3_commit::Pcs<Challenge, Challenger>>::
+                natural_domain_for_degree(config.pcs(), ed25519_pokos_air::TRACE_ROWS);
+            let weights = periodic::weights(domain.shift(), zeta).ok_or(Error::Rejected)?;
+            scratch::write_weights(scratch, &weights)
+        }
+        1 => {
+            let weights = scratch::read_weights(scratch)?;
+            for (column, value) in periodic::sparse_values(&weights).iter().enumerate() {
+                scratch::write_periodic(scratch, column, value)?;
+            }
+            Ok(())
+        }
+        s => {
+            let values = periodic::table_values(scratch::weight_bytes(scratch)?, s - 2);
+            for (column, value) in values {
+                scratch::write_periodic(scratch, column, &value)?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// The challenges the AIR constraints are checked at, once every step has passed.

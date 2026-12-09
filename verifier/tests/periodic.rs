@@ -76,8 +76,10 @@ fn periodic_values_match_plonky3() {
             raw.extend_from_slice(&c.as_canonical_u32().to_le_bytes());
         }
     }
-    for (col, value) in periodic::table_values(&raw, 0..periodic::table_entries()) {
-        mine[col] = value;
+    for entry in 0..periodic::table_entries() {
+        for (col, value) in periodic::table_values(&raw, entry) {
+            mine[col] = value;
+        }
     }
     assert_eq!(mine, reference);
 }

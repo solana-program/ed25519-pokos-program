@@ -7,7 +7,6 @@
 //! instead.  The layout of [`DATA`] is described by the exporter in the prover crate.
 
 use alloc::vec::Vec;
-use core::ops::Range;
 
 use ed25519_pokos_air::scalar_mul::{
     FIRST_ROW, NIBBLES, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PHASE_T, PHASE_X_IN,
@@ -101,7 +100,7 @@ fn raw_weight(weights: &[u8], row: usize) -> [u64; 4] {
 ///
 /// A nibble is below 16 and a coefficient below 2^31, so the sums of the 192 terms that
 /// reach one column stay far below 2^64 and need no reduction until the end.
-fn add_nibbles(sums: &mut [[u64; 4]; NIBBLES], value: &[u8], weight: [u64; 4]) {
+fn add_nibbles(sums: &mut [[u64; 4]], value: &[u8], weight: [u64; 4]) {
     for (nibble, sum) in sums.iter_mut().enumerate() {
         let digit = u64::from((value[nibble / 2] >> (4 * (nibble % 2))) & 0xf);
         for (sum, weight) in sum.iter_mut().zip(weight) {
@@ -114,15 +113,16 @@ fn reduce(sum: [u64; 4]) -> Challenge {
     Challenge::from_basis_coefficients_fn(|i| Val::from_u64(sum[i]))
 }
 
-/// The values at `zeta` of the table columns of the points `entries`, with their columns.
+/// The values at `zeta` of the table columns of the point `entry`, with the columns.
 ///
 /// `weights` holds the [`WEIGHT_LEN`] bytes of the weight of every row.
-pub fn table_values(weights: &[u8], entries: Range<usize>) -> Vec<(usize, Challenge)> {
+pub fn table_values(weights: &[u8], entry: usize) -> Vec<(usize, Challenge)> {
     let (_, table) = parts();
-    let mut values = Vec::with_capacity(2 * NIBBLES * entries.len());
-    for entry in entries {
-        let mut p = [[0u64; 4]; NIBBLES];
-        let mut q = [[0u64; 4]; NIBBLES];
+    let mut values = Vec::with_capacity(2 * NIBBLES);
+    {
+        // On the heap: both would overflow the 4 KB stack frame of SBF.
+        let mut p = alloc::vec![[0u64; 4]; NIBBLES];
+        let mut q = alloc::vec![[0u64; 4]; NIBBLES];
         for step in 0..WINDOW_COUNT {
             let first_row = FIRST_ROW + step * STEP_ROWS;
             let at = (step_window(step) * WINDOW_ENTRIES + entry) * POINT_LEN;
