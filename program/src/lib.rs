@@ -4,6 +4,8 @@
 //! itself is in the verifier crate.  This crate checks accounts, keeps the proof buffer's
 //! state machine and moves lamports.
 
+extern crate alloc;
+
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult, program_entrypoint};
 use solana_ed25519_pokos_interface::error::ProofError;
@@ -15,7 +17,17 @@ use solana_ed25519_pokos_interface::state::{
 };
 
 pinocchio::default_panic_handler!();
-pinocchio::default_allocator!();
+#[cfg(any(target_os = "solana", test))]
+mod allocator;
+
+#[cfg(target_os = "solana")]
+#[global_allocator]
+static ALLOCATOR: allocator::HeapAllocator = unsafe {
+    allocator::HeapAllocator::new(
+        pinocchio::entrypoint::HEAP_START_ADDRESS as usize,
+        pinocchio::entrypoint::MAX_HEAP_LENGTH as usize,
+    )
+};
 program_entrypoint!(process_instruction);
 
 pub fn process_instruction(
@@ -198,13 +210,21 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
 
 /// Runs one step of the verification.
 ///
-/// The staged verifier is not wired in yet, so no proof verifies: the program fails closed.
+/// Only the opening phase is wired in so far, and the AIR phase is not: the program fails
+/// closed at the last step.
 fn run_verifier_step(
-    _statement: &Ed25519PokosStatement,
+    statement: &Ed25519PokosStatement,
     _scratch: &mut [u8],
-    _proof: &[u8],
+    proof: &[u8],
     _step: u16,
 ) -> ProgramResult {
+    let opened = solana_ed25519_pokos_verifier::opening::verify_encoded(
+        &statement.commit_of_seed,
+        &statement.public_key,
+        &statement.context,
+        proof,
+    );
+    opened.ok_or(custom(ProofError::ProofVerificationFailed))?;
     Err(custom(ProofError::ProofVerificationFailed))
 }
 
