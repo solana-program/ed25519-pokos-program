@@ -26,11 +26,14 @@ p3-uni-stark = { workspace = true }
 p3-util = { workspace = true }
 # Plonky3 is instrumented with tracing, whose level filter is a mutable static that SBF
 # cannot link.  Compiling the instrumentation out removes the reference.
-solana-define-syscall = "5"
 spin = { version = "0.10", default-features = false, features = ["mutex", "spin_mutex"] }
 tracing = { version = "0.1", default-features = false, features = ["max_level_off", "release_max_level_off"] }
 wincode = { workspace = true }
 rand = { version = "0.10.2", default-features = false, features = ["std_rng"] }
+
+# The hasher calls the keccak syscall on chain.
+[target.'cfg(target_os = "solana")'.dependencies]
+solana-define-syscall = "5"
 
 [lints]
 workspace = true

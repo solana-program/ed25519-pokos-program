@@ -3,8 +3,8 @@
 //! Every periodic column has one value per row of the trace, so its value at `zeta` is
 //! `sum_r column[r] * L_r(zeta)` for the Lagrange basis `L_r` of the trace domain.  The
 //! columns are sparse, so the sum skips the zeros.  The base-point table dominates: its
-//! columns hold the nibbles of the table points, and [`DATA`] keeps the points as bytes
-//! instead.  The layout of [`DATA`] is described by the exporter in the prover crate.
+//! columns hold the nibbles of the table points, and `DATA` keeps the points as bytes
+//! instead.  The layout of `DATA` is described by the exporter in the prover crate.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -163,7 +163,7 @@ pub fn table_values(weights: &[u8], entries: Range<usize>) -> Vec<(usize, Challe
     values
 }
 
-/// The number of table points in [`DATA`].
+/// The number of table points in `DATA`.
 pub const fn table_entries() -> usize {
     WINDOW_ENTRIES
 }

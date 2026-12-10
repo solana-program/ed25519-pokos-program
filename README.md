@@ -86,12 +86,22 @@ be made in both places, followed by regenerating both files.
 ## Development
 
 ```
-make ci        # fmt, clippy, SBF build, tests
+make ci        # format, lint, docs, feature powerset, SBF build and tests of every package
+make audit
+make spellcheck
 ```
 
-The tools are Rust 1.98.1 (`rust-toolchain.toml`) and the Agave 4.4.2 `cargo build-sbf`.  The
-program tests load `target/deploy/*.so`, which `make test` builds first.  Tests need
-`--release`: the debug build of the verifier is far too slow.
+CI is the reusable workflow of `solana-program/actions` (`.github/workflows/main.yml`), which
+calls the targets of the `Makefile`: `format-check-<package>`, `clippy-<package>`,
+`build-doc-<package>`, `powerset-<package>`, `build-sbf-<package>`, `test-<package>`,
+`check-no-std-alloc-<package>`, `audit` and `spellcheck`.  A package is named by its
+directory.  The nightly toolchain of the format, lint and doc checks, and the Solana CLI
+version, are set at the top of the `Makefile`.
+
+Code and tests build with Rust 1.98.1 (`rust-toolchain.toml`) and the Agave 4.4.2
+`cargo build-sbf`.  The program tests load `target/deploy/*.so`, so build the program first.
+Tests run with `--release`: the debug build of the verifier is far too slow.  Words the
+spellcheck does not know go to `scripts/pokos.dic`.
 
 ## Security notes
 

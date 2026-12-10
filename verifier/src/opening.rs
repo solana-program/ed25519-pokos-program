@@ -5,7 +5,7 @@
 //! It mirrors `p3_uni_stark::verify`, minus the evaluation of the AIR: the opening claims
 //! do not depend on the periodic columns, so the two halves can run apart.
 //!
-//! The AIR half is [`crate::constraints`], which takes the `alpha` and `zeta` returned here.
+//! The AIR half is [`crate::air`], which takes the `alpha` and `zeta` returned here.
 
 use alloc::vec;
 use alloc::vec::Vec;
