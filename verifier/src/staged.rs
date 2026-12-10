@@ -56,7 +56,6 @@ use crate::scratch::{
 
 /// The queries of the proof.
 pub const NUM_QUERIES: usize = settings::NUM_QUERIES;
-/// The steps of the opening argument.
 /// The steps that replay the transcript: of the STARK, of the commitment scheme and of FRI.
 pub const PLAN_STEPS: usize = 3;
 /// The queries that one step takes: its fixed cost is shared, and two fit in the budget.
@@ -351,7 +350,7 @@ fn run_unit(
     }
 }
 
-/// Step `0`: replays the transcript of the STARK, as `p3_uni_stark::verify` does, up to the
+/// Unit `0`: replays the transcript of the STARK, as `p3_uni_stark::verify` does, up to the
 /// hand-over to the polynomial commitment scheme.  It saves the two challenges of the STARK
 /// and the state of the challenger at the hand-over.
 #[inline(never)]
@@ -386,7 +385,7 @@ fn plan_stark(prepared: &Prepared, context: &[u8; 32], scratch: &mut [u8]) -> Re
     write_challenge(scratch, Slot::AlphaStark, &alpha_stark)
 }
 
-/// Step `1`: the transcript of the polynomial commitment scheme, which replays the claimed
+/// Unit `1`: the transcript of the polynomial commitment scheme, which replays the claimed
 /// values and draws the challenge that batches them.
 #[inline(never)]
 fn plan_pcs(prepared: &Prepared, scratch: &mut [u8]) -> Result<(), Error> {
@@ -415,7 +414,7 @@ fn plan_pcs(prepared: &Prepared, scratch: &mut [u8]) -> Result<(), Error> {
     write_challenge(scratch, Slot::Alpha, &alpha)
 }
 
-/// Step `2`: the transcript of FRI, which draws the folding challenges and the indices of
+/// Unit `2`: the transcript of FRI, which draws the folding challenges and the indices of
 /// the queries.
 #[inline(never)]
 fn plan_fri(prepared: &Prepared, scratch: &mut [u8]) -> Result<(), Error> {
@@ -448,7 +447,7 @@ fn plan_fri(prepared: &Prepared, scratch: &mut [u8]) -> Result<(), Error> {
     write_folding(scratch, &betas, &indices)
 }
 
-/// The setup every step after `0` shares: the claims and the schedule, and the plan.
+/// The setup every opening unit shares: the claims and the schedule, and the plan.
 #[inline(never)]
 fn resume(
     prepared: &Prepared,
@@ -461,9 +460,9 @@ fn resume(
     Ok((plan, claims, schedule))
 }
 
-/// Steps `1 ..= NUM_QUERIES`: one query's arithmetic.
+/// The arithmetic of the queries `queries`.
 ///
-/// It reduces the rows that the query opened to one value for each height, folds them down
+/// It reduces the rows that each query opened to one value for each height, folds them down
 /// the rounds, and compares the result with the final polynomial.  The rows it reconstructs
 /// on the way are saved, for the Merkle checks of the rounds to authenticate.
 #[inline(never)]
@@ -557,7 +556,7 @@ fn queries(
     Ok(())
 }
 
-/// Steps after the queries: the Merkle multi-proof of the input commitment `batch`.
+/// The Merkle multi-proof of the input commitment `batch`.
 #[inline(never)]
 fn input_merkle(prepared: &Prepared, scratch: &[u8], batch: usize) -> Result<(), Error> {
     let mmcs = val_mmcs(Gate::all());
@@ -606,7 +605,7 @@ fn input_merkle(prepared: &Prepared, scratch: &[u8], batch: usize) -> Result<(),
     .map_err(|_| Error::Rejected)
 }
 
-/// The last steps: the Merkle multi-proof of the commitment of folding round `round`.
+/// The Merkle multi-proof of the commitment of folding round `round`.
 #[inline(never)]
 fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(), Error> {
     let mmcs = val_mmcs(Gate::all());
@@ -640,7 +639,7 @@ fn round_merkle(prepared: &Prepared, scratch: &[u8], round: usize) -> Result<(),
         .map_err(|_| Error::Rejected)
 }
 
-/// The steps after the opening argument: evaluates the periodic columns at `zeta`.
+/// Evaluates the periodic columns at `zeta`: the weights first, then the points of the table.
 #[inline(never)]
 fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<(), Error> {
     if step == 0 {
@@ -670,7 +669,7 @@ fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<
     Ok(())
 }
 
-/// The last steps: folds the constraints of a group of sections of the AIR into the
+/// Folds the constraints of a group of sections of the AIR into the
 /// accumulator, and in the last step compares the accumulator with the quotient.
 #[inline(never)]
 fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), Error> {
