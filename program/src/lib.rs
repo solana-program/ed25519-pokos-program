@@ -268,44 +268,41 @@ fn close_account(account: &mut AccountView, destination: &mut AccountView) -> Pr
     account.close()
 }
 
-fn close_proof_buffer(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
-    let [buffer, destination, authority, ..] = accounts else {
+/// Closes `accounts[0]` into `accounts[1]`, if `accounts[2]` signs and is the authority that
+/// `authority_of` reads from the account's data.
+fn close_with_authority(
+    program_id: &Address,
+    accounts: &mut [AccountView],
+    authority_of: fn(&[u8]) -> Result<Address, ProgramError>,
+) -> ProgramResult {
+    let [account, destination, authority, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    check_owner(buffer, program_id)?;
-    check_writable(buffer)?;
+    check_owner(account, program_id)?;
+    check_writable(account)?;
     check_writable(destination)?;
     check_signer(authority)?;
-    if buffer.address() == destination.address() {
+    if account.address() == destination.address() {
         return Err(ProgramError::InvalidArgument);
     }
-    {
-        let data = buffer.try_borrow()?;
-        if read_header(&data)?.authority != *authority.address() {
-            return Err(ProgramError::IncorrectAuthority);
-        }
+    if authority_of(&account.try_borrow()?)? != *authority.address() {
+        return Err(ProgramError::IncorrectAuthority);
     }
-    close_account(buffer, destination)
+    close_account(account, destination)
+}
+
+fn close_proof_buffer(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
+    close_with_authority(
+        program_id,
+        accounts,
+        |data| Ok(read_header(data)?.authority),
+    )
 }
 
 fn close_context_state(program_id: &Address, accounts: &mut [AccountView]) -> ProgramResult {
-    let [state, destination, authority, ..] = accounts else {
-        return Err(ProgramError::NotEnoughAccountKeys);
-    };
-    check_owner(state, program_id)?;
-    check_writable(state)?;
-    check_writable(destination)?;
-    check_signer(authority)?;
-    if state.address() == destination.address() {
-        return Err(ProgramError::InvalidArgument);
-    }
-    {
-        let data = state.try_borrow()?;
-        let context =
-            ProofContextState::try_from_bytes(&data).ok_or(ProgramError::InvalidAccountData)?;
-        if context.context_state_authority != *authority.address() {
-            return Err(ProgramError::IncorrectAuthority);
-        }
-    }
-    close_account(state, destination)
+    close_with_authority(program_id, accounts, |data| {
+        ProofContextState::try_from_bytes(data)
+            .map(|state| state.context_state_authority)
+            .ok_or(ProgramError::InvalidAccountData)
+    })
 }
