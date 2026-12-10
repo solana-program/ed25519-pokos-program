@@ -321,32 +321,52 @@ fn run_unit(
         };
     }
 
-    const INPUTS: usize = QUERY_STEPS + INPUT_BATCHES;
-    let opening = unit - OPENING_FIRST;
-    let need = match opening {
-        s if s < QUERY_STEPS => {
-            let first = s * QUERIES_PER_STEP;
-            Need::Queries {
-                first,
-                end: (first + QUERIES_PER_STEP).min(NUM_QUERIES),
-            }
-        }
-        s if s < INPUTS => Need::InputBatch(s - QUERY_STEPS),
-        s if s < INPUTS + ROUNDS => Need::Round(s - INPUTS),
-        _ => return Err(Error::NoSuchStep),
-    };
-    let prepared = Prepared::new(commit_of_seed, public_key, context, proof, need)?;
+    let opening = Opening::of(unit - OPENING_FIRST).ok_or(Error::NoSuchStep)?;
+    let prepared = Prepared::new(commit_of_seed, public_key, context, proof, opening.need())?;
     match opening {
-        s if s < QUERY_STEPS => {
-            let first = s * QUERIES_PER_STEP;
-            queries(
-                &prepared,
-                scratch,
-                first..(first + QUERIES_PER_STEP).min(NUM_QUERIES),
-            )
+        Opening::Queries(queries_of_unit) => queries(&prepared, scratch, queries_of_unit),
+        Opening::InputBatch(batch) => input_merkle(&prepared, scratch, batch),
+        Opening::Round(round) => round_merkle(&prepared, scratch, round),
+    }
+}
+
+/// A unit that reads the openings, and what of them it reads.
+enum Opening {
+    /// The arithmetic of these queries.
+    Queries(core::ops::Range<usize>),
+    /// The Merkle check of this input commitment.
+    InputBatch(usize),
+    /// The Merkle check of this folding round.
+    Round(usize),
+}
+
+impl Opening {
+    /// The `index`-th unit that reads the openings.
+    fn of(index: usize) -> Option<Self> {
+        const INPUTS: usize = QUERY_STEPS + INPUT_BATCHES;
+        match index {
+            i if i < QUERY_STEPS => {
+                let first = i * QUERIES_PER_STEP;
+                Some(Self::Queries(
+                    first..(first + QUERIES_PER_STEP).min(NUM_QUERIES),
+                ))
+            }
+            i if i < INPUTS => Some(Self::InputBatch(i - QUERY_STEPS)),
+            i if i < INPUTS + ROUNDS => Some(Self::Round(i - INPUTS)),
+            _ => None,
         }
-        s if s < INPUTS => input_merkle(&prepared, scratch, s - QUERY_STEPS),
-        s => round_merkle(&prepared, scratch, s - INPUTS),
+    }
+
+    /// The parts of the proof the unit decodes.
+    fn need(&self) -> Need {
+        match self {
+            Self::Queries(range) => Need::Queries {
+                first: range.start,
+                end: range.end,
+            },
+            Self::InputBatch(batch) => Need::InputBatch(*batch),
+            Self::Round(round) => Need::Round(*round),
+        }
     }
 }
 
