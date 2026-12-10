@@ -146,8 +146,16 @@ fn write_proof(
     if header.authority != *authority.address() {
         return Err(ProgramError::IncorrectAuthority);
     }
-    if header.status() != Some(BufferStatus::Uploading) {
+    // The proof grows while it is verified: the steps that need the head alone run while the
+    // rest is uploaded.  Only the end of what is written is open to change.
+    if !matches!(
+        header.status(),
+        Some(BufferStatus::Uploading | BufferStatus::Verifying)
+    ) {
         return Err(custom(ProofError::InvalidBufferState));
+    }
+    if offset != header.written() {
+        return Err(custom(ProofError::UnexpectedOffset));
     }
     let end = offset
         .checked_add(chunk.len())
@@ -155,6 +163,7 @@ fn write_proof(
         .ok_or(custom(ProofError::ChunkOutOfBounds))?;
     let start = ProofBufferHeader::LEN + SCRATCH_LEN;
     data[start + offset..start + end].copy_from_slice(chunk);
+    write_header(&mut data).written = (end as u32).to_le_bytes();
     Ok(())
 }
 
@@ -183,11 +192,17 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
         return Err(custom(ProofError::UnexpectedStep));
     }
     let statement = header.statement;
+    let written = header.written();
     let is_last = step + 1 == VERIFY_STEPS;
+    // The steps from `CLAIMS_STEPS` on read the openings, which come last.
+    if usize::from(step) >= staged::CLAIMS_STEPS && written != header.proof_len() {
+        return Err(custom(ProofError::ProofIncomplete));
+    }
 
     let (_, rest_of_buffer) = data.split_at_mut(ProofBufferHeader::LEN);
     let (scratch, proof) = rest_of_buffer.split_at_mut(SCRATCH_LEN);
-    run_verifier_step(&statement, scratch, proof, step)?;
+    // A step sees the uploaded prefix, which no later write changes.
+    run_verifier_step(&statement, scratch, &proof[..written], step)?;
 
     let header = write_header(&mut data);
     header.status = BufferStatus::Verifying as u8;

@@ -3,19 +3,24 @@
 //! A single check of the argument costs several times the compute budget of a transaction,
 //! so it is cut into steps that run in different transactions:
 //!
-//! | step | what it does |
+//! | unit | what it does |
 //! |------|--------------|
-//! | `0` | checks the shape of the proof, replays the Fiat-Shamir transcript and saves its challenges |
-//! | next `QUERY_STEPS` | for two queries each: reduces the opened rows, folds, and compares with the final polynomial |
-//! | next `3` | verifies the Merkle multi-proof of one input commitment |
-//! | next `ROUNDS` | verifies the Merkle multi-proof of one round of folding |
-//! | next `1 + 8` | evaluates the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
-//! | next `7` | folds a group of sections of the AIR constraints into the accumulator; the last step compares it with the quotient |
+//! | first `3` | check the shape of the proof and replay the Fiat-Shamir transcript, which saves its challenges |
+//! | next `1 + 8` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
+//! | next `6` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
+//! | next `QUERY_STEPS` | for two queries each: reduce the opened rows, fold, and compare with the final polynomial |
+//! | next `3` | verify the Merkle multi-proof of one input commitment |
+//! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
 //!
-//! The steps follow the order of `p3_fri::verifier::verify_fri`, which they split.  Step `0`
-//! is the only one that touches the transcript: the later steps take its challenges from the
-//! scratch area, where only the program writes.  Every step but `0` decodes the proof again,
-//! which is the same bytes, because the proof is frozen once step `0` has begun.
+//! The units up to the AIR constraints read the head and the tail of the proof, which are its
+//! first bytes in the upload layout, and nothing else, so a client can run them while it
+//! uploads the openings.  Units are packed into steps, one transaction each, by
+//! `UNITS_PER_STEP`.
+//!
+//! The openings follow the order of `p3_fri::verifier::verify_fri`, which they split.  The first
+//! unit is the only one that touches the transcript: the later units take its challenges from
+//! the scratch area, where only the program writes.  Every unit but the first decodes the proof
+//! again, which is the same bytes, because a byte of the proof never changes once written.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -42,6 +47,7 @@ use crate::config::{
 use crate::gate::Gate;
 use crate::opening::{Claims, Geometry, claims, geometry, stark_shape};
 use crate::periodic;
+pub use crate::proof::{INPUT_BATCHES, ROUNDS};
 use crate::proof::{Need, SeedChainStarkProof, decode_parts};
 use crate::scratch::{
     self, Plan, Slot, Snapshot, read_challenge, read_snapshot, write_challenge, write_folding,
@@ -50,10 +56,6 @@ use crate::scratch::{
 
 /// The queries of the proof.
 pub const NUM_QUERIES: usize = settings::NUM_QUERIES;
-/// The input commitments: the random codewords, the trace and the quotient.
-pub const INPUT_BATCHES: usize = 3;
-/// The rounds of FRI folding of a proof.
-pub const ROUNDS: usize = 2;
 /// The steps of the opening argument.
 /// The steps that replay the transcript: of the STARK, of the commitment scheme and of FRI.
 pub const PLAN_STEPS: usize = 3;
@@ -61,8 +63,6 @@ pub const PLAN_STEPS: usize = 3;
 const QUERIES_PER_STEP: usize = 2;
 /// The steps that check the queries' arithmetic.
 pub const QUERY_STEPS: usize = NUM_QUERIES.div_ceil(QUERIES_PER_STEP);
-/// The steps of the opening argument.
-pub const OPENING_STEPS: usize = PLAN_STEPS + QUERY_STEPS + INPUT_BATCHES + ROUNDS;
 /// The points of the table that one unit evaluates.
 const TABLE_ENTRIES_PER_STEP: usize = 2;
 /// The units that evaluate the periodic columns: the weights and the columns before the
@@ -80,17 +80,27 @@ const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_
 /// The steps of the AIR constraints: one for each group of sections.  The last also compares
 /// the folded constraints with the quotient.
 pub const AIR_STEPS: usize = AIR_PLAN.len();
-/// The units of work: the opening argument, the periodic columns and the AIR constraints.
-const UNITS: usize = OPENING_STEPS + PERIODIC_STEPS + AIR_STEPS;
+/// The units of work, in the order they run: the steps that replay the transcript, the
+/// periodic columns, the AIR constraints, and then the openings.  The first three kinds read
+/// the claims of the proof alone, which are its first bytes in the upload layout, so they
+/// can run while the openings are still being uploaded.
+const UNITS: usize = PLAN_STEPS + PERIODIC_STEPS + AIR_STEPS + QUERY_STEPS + INPUT_BATCHES + ROUNDS;
+const PERIODIC_FIRST: usize = PLAN_STEPS;
+const AIR_FIRST: usize = PERIODIC_FIRST + PERIODIC_STEPS;
+/// The first unit that reads the openings.
+const OPENING_FIRST: usize = AIR_FIRST + AIR_STEPS;
 
 /// How many units each step runs, one after the other.  A unit costs what its own decoding
 /// and work cost, so the cheap neighbours share a step and the others have one to
-/// themselves.  The tests run every step under the limit.
+/// themselves.  No step mixes units that read the claims alone with units that read the
+/// openings.  The tests run every step under the limit.
 const UNITS_PER_STEP: [usize; 25] = [
-    // The opening argument, 13 units, and the weights of the periodic columns.
-    1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 2, //
+    // The transcript, then the weights of the periodic columns together with the last of it.
+    1, 1, 2, //
     1, 1, 1, 1, 1, 1, 1, 1, // the points of the table
     1, 1, 1, 1, 1, 1, // the AIR constraints
+    // The openings: the queries, the Merkle checks of the input commitments and of the rounds.
+    1, 1, 1, 1, 2, 1, 2, 1,
 ];
 
 const fn total(sizes: &[usize]) -> usize {
@@ -103,6 +113,26 @@ const fn total(sizes: &[usize]) -> usize {
     sum
 }
 const _: () = assert!(total(&UNITS_PER_STEP) == UNITS);
+
+/// The step that runs `unit`.
+const fn step_of(unit: usize) -> usize {
+    let (mut step, mut end) = (0, UNITS_PER_STEP[0]);
+    while unit >= end {
+        step += 1;
+        end += UNITS_PER_STEP[step];
+    }
+    step
+}
+
+/// The leading steps that read the claims of the proof alone, which are the first
+/// `proof::claims_len` bytes of the upload layout.  The steps from here on need the whole proof.
+pub const CLAIMS_STEPS: usize = step_of(OPENING_FIRST);
+const _: () = assert!(
+    step_of(OPENING_FIRST - 1) < CLAIMS_STEPS,
+    "a step mixes both kinds"
+);
+/// The step that compares the folded AIR constraints with the quotient.
+pub const AIR_FINAL_STEP: usize = step_of(OPENING_FIRST - 1);
 
 /// All the steps this module runs.
 pub const STEPS: usize = UNITS_PER_STEP.len();
@@ -277,44 +307,46 @@ fn run_unit(
     context: &[u8; 32],
     proof: &[u8],
     scratch: &mut [u8],
-    step: usize,
+    unit: usize,
 ) -> Result<(), Error> {
-    if step >= OPENING_STEPS + PERIODIC_STEPS {
+    if (PERIODIC_FIRST..AIR_FIRST).contains(&unit) {
+        return periodic_step(context, scratch, unit - PERIODIC_FIRST);
+    }
+    if unit < OPENING_FIRST {
         let prepared = Prepared::new(commit_of_seed, public_key, context, proof, Need::Claims)?;
-        return air_step(&prepared, scratch, step - OPENING_STEPS - PERIODIC_STEPS);
+        return match unit {
+            0 => plan_stark(&prepared, context, scratch),
+            1 => plan_pcs(&prepared, scratch),
+            2 => plan_fri(&prepared, scratch),
+            _ => air_step(&prepared, scratch, unit - AIR_FIRST),
+        };
     }
-    if step >= OPENING_STEPS {
-        return periodic_step(context, scratch, step - OPENING_STEPS);
-    }
-    const QUERIES: usize = PLAN_STEPS + QUERY_STEPS;
-    const INPUTS: usize = QUERIES + INPUT_BATCHES;
-    let need = match step {
-        s if s < PLAN_STEPS => Need::Claims,
-        s if s < QUERIES => {
-            let first = (s - PLAN_STEPS) * QUERIES_PER_STEP;
+
+    const INPUTS: usize = QUERY_STEPS + INPUT_BATCHES;
+    let opening = unit - OPENING_FIRST;
+    let need = match opening {
+        s if s < QUERY_STEPS => {
+            let first = s * QUERIES_PER_STEP;
             Need::Queries {
                 first,
                 end: (first + QUERIES_PER_STEP).min(NUM_QUERIES),
             }
         }
-        s if s < INPUTS => Need::InputBatch(s - QUERIES),
-        s if s < OPENING_STEPS => Need::Round(s - INPUTS),
+        s if s < INPUTS => Need::InputBatch(s - QUERY_STEPS),
+        s if s < INPUTS + ROUNDS => Need::Round(s - INPUTS),
         _ => return Err(Error::NoSuchStep),
     };
     let prepared = Prepared::new(commit_of_seed, public_key, context, proof, need)?;
-    match step {
-        0 => plan_stark(&prepared, context, scratch),
-        1 => plan_pcs(&prepared, scratch),
-        2 => plan_fri(&prepared, scratch),
-        s if s < QUERIES => {
-            let first = (s - PLAN_STEPS) * QUERIES_PER_STEP;
+    match opening {
+        s if s < QUERY_STEPS => {
+            let first = s * QUERIES_PER_STEP;
             queries(
                 &prepared,
                 scratch,
                 first..(first + QUERIES_PER_STEP).min(NUM_QUERIES),
             )
         }
-        s if s < INPUTS => input_merkle(&prepared, scratch, s - QUERIES),
+        s if s < INPUTS => input_merkle(&prepared, scratch, s - QUERY_STEPS),
         s => round_merkle(&prepared, scratch, s - INPUTS),
     }
 }

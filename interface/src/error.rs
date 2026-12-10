@@ -4,8 +4,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum ProofError {
-    /// The proof buffer is not in the state the instruction needs: it is being uploaded
-    /// when a step runs, or is being verified when a chunk is written.
+    /// The proof buffer is not in the state the instruction needs: a step runs before the
+    /// first one, or a chunk is written to a verified buffer.
     InvalidBufferState = 0,
     /// The step is not the next step of the verification.
     UnexpectedStep = 1,
@@ -15,6 +15,10 @@ pub enum ProofError {
     ProofVerificationFailed = 3,
     /// The proof is not encoded as a proof of this program must be.
     MalformedProof = 4,
+    /// A chunk does not begin where the uploaded part of the proof ends.
+    UnexpectedOffset = 5,
+    /// The step reads the whole proof, and the proof is not all uploaded.
+    ProofIncomplete = 6,
 }
 
 impl ProofError {
@@ -31,6 +35,8 @@ impl ProofError {
             2 => Self::ChunkOutOfBounds,
             3 => Self::ProofVerificationFailed,
             4 => Self::MalformedProof,
+            5 => Self::UnexpectedOffset,
+            6 => Self::ProofIncomplete,
             _ => return None,
         })
     }

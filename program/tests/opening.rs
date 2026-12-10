@@ -9,13 +9,15 @@ use solana_account::Account;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
-    STEP_COMPUTE_UNIT_LIMIT, STEP_HEAP_BYTES, VERIFY_STEPS, initialize_proof_buffer, verify,
-    write_proof,
+    STEP_COMPUTE_UNIT_LIMIT, STEP_HEAP_BYTES, UploadPlan, VERIFY_STEPS, initialize_proof_buffer,
+    upload_and_verify, verify, write_chunk, write_proof,
 };
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
     BufferStatus, ProofBufferHeader, ProofContextState, proof_buffer_len,
 };
+use solana_ed25519_pokos_verifier::proof::claims_len;
+use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
 
@@ -33,7 +35,8 @@ fn real_proof() -> Proof {
             public_key: envelope[72..104].try_into().unwrap(),
             context: envelope[104..136].try_into().unwrap(),
         },
-        bytes: envelope[144..144 + len].to_vec(),
+        bytes: solana_ed25519_pokos_verifier::proof::to_upload_layout(&envelope[144..144 + len])
+            .expect("the prover's encoding"),
     }
 }
 
@@ -58,8 +61,8 @@ fn mollusk() -> Mollusk {
     mollusk
 }
 
-/// The accounts after the proof has been uploaded to a buffer.
-fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
+/// The accounts of a buffer that is initialized for `proof`, with nothing uploaded.
+fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
     let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let mut accounts = vec![
         (
@@ -82,6 +85,12 @@ fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, A
     accounts = mollusk
         .process_and_validate_instruction(&init, &accounts, &[Check::success()])
         .resulting_accounts;
+    (buffer, authority, accounts)
+}
+
+/// The accounts after the proof has been uploaded to a buffer.
+fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
+    let (buffer, authority, mut accounts) = initialized(mollusk, proof);
     for ix in write_proof(&buffer, &authority, &proof.bytes) {
         accounts = mollusk
             .process_and_validate_instruction(&ix, &accounts, &[Check::success()])
@@ -174,7 +183,7 @@ fn a_tampered_proof_is_rejected_by_some_step() {
 }
 
 #[test]
-fn a_proof_is_frozen_once_the_first_step_ran() {
+fn an_uploaded_byte_cannot_be_overwritten_once_a_step_ran() {
     let mollusk = mollusk();
     let proof = real_proof();
     let (buffer, authority, accounts) = uploaded(&mollusk, &proof);
@@ -190,7 +199,7 @@ fn a_proof_is_frozen_once_the_first_step_ran() {
         &write,
         &accounts,
         &[Check::err(ProgramError::Custom(
-            ProofError::InvalidBufferState.code(),
+            ProofError::UnexpectedOffset.code(),
         ))],
     );
     // Step 0 cannot run twice either.
@@ -240,5 +249,185 @@ fn the_context_state_must_be_empty() {
                 .process_and_validate_instruction(&ix, &accounts, &[Check::success()])
                 .resulting_accounts;
         }
+    }
+}
+
+#[test]
+fn a_proof_verifies_while_it_is_uploaded() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let (state, state_authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let account = |data: Vec<u8>| Account {
+        lamports: 1_000_000,
+        data,
+        owner: ID,
+        ..Account::default()
+    };
+    let mut accounts = vec![
+        (
+            buffer,
+            account(vec![0; proof_buffer_len(proof.bytes.len())]),
+        ),
+        (authority, Account::default()),
+        (state, account(vec![0; ProofContextState::LEN])),
+        (state_authority, Account::default()),
+    ];
+    let init = initialize_proof_buffer(
+        &buffer,
+        &authority,
+        proof.statement,
+        proof.bytes.len() as u32,
+    );
+    accounts = mollusk
+        .process_and_validate_instruction(&init, &accounts, &[Check::success()])
+        .resulting_accounts;
+
+    let plan = UploadPlan {
+        claims_steps: staged::CLAIMS_STEPS,
+        claims_len: claims_len(&proof.bytes).unwrap(),
+    };
+    let transactions = upload_and_verify(
+        &buffer,
+        &authority,
+        &state,
+        &state_authority,
+        &proof.bytes,
+        plan,
+    );
+    let mut most = 0;
+    for (i, ixs) in transactions.iter().enumerate() {
+        // The compute budget instructions belong to the runtime, which Mollusk does not run.
+        let ours: Vec<_> = ixs
+            .iter()
+            .filter(|ix| ix.program_id == ID)
+            .cloned()
+            .collect();
+        let result = mollusk.process_instruction_chain(&ours, &accounts);
+        assert!(
+            result.program_result.is_ok(),
+            "transaction {i}: {:?}",
+            result.program_result
+        );
+        most = most.max(result.compute_units_consumed);
+        accounts = result.resulting_accounts;
+    }
+    println!(
+        "{} transactions, most compute units: {most}",
+        transactions.len()
+    );
+    if std::env::var_os("POKOS_UNLIMITED").is_none() {
+        assert!(most <= u64::from(STEP_COMPUTE_UNIT_LIMIT));
+    }
+    let header: &ProofBufferHeader =
+        bytemuck::from_bytes(&accounts[0].1.data[..ProofBufferHeader::LEN]);
+    assert_eq!(header.status(), Some(BufferStatus::Verified));
+    assert_eq!(header.written(), proof.bytes.len());
+    let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();
+    assert_eq!(context.statement, proof.statement);
+}
+
+/// The accounts of a buffer that holds `bytes` of `proof`, the first bytes.
+fn partly_uploaded(
+    mollusk: &Mollusk,
+    proof: &Proof,
+    bytes: usize,
+) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
+    let (buffer, authority, mut accounts) = initialized(mollusk, proof);
+    let ix = write_chunk(&buffer, &authority, 0, &proof.bytes[..bytes]);
+    accounts = mollusk
+        .process_and_validate_instruction(&ix, &accounts, &[Check::success()])
+        .resulting_accounts;
+    (buffer, authority, accounts)
+}
+
+#[test]
+fn a_step_that_reads_the_openings_waits_for_them() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let claims = claims_len(&proof.bytes).unwrap();
+    let (buffer, authority, mut accounts) = partly_uploaded(&mollusk, &proof, claims);
+    for step in 0..staged::CLAIMS_STEPS {
+        accounts = mollusk
+            .process_and_validate_instruction(
+                &verify(&buffer, &authority, step as u16, None),
+                &accounts,
+                &[Check::success()],
+            )
+            .resulting_accounts;
+    }
+    mollusk.process_and_validate_instruction(
+        &verify(&buffer, &authority, staged::CLAIMS_STEPS as u16, None),
+        &accounts,
+        &[Check::err(ProgramError::Custom(
+            ProofError::ProofIncomplete.code(),
+        ))],
+    );
+}
+
+#[test]
+fn a_step_cannot_run_before_the_head_and_the_tail_are_there() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let claims = claims_len(&proof.bytes).unwrap();
+    let (buffer, authority, accounts) = partly_uploaded(&mollusk, &proof, claims - 1);
+    mollusk.process_and_validate_instruction(
+        &verify(&buffer, &authority, 0, None),
+        &accounts,
+        &[Check::err(ProgramError::Custom(
+            ProofError::MalformedProof.code(),
+        ))],
+    );
+}
+
+#[test]
+fn openings_that_are_altered_after_the_claims_steps_are_rejected() {
+    let mollusk = mollusk();
+    let mut proof = real_proof();
+    let claims = claims_len(&proof.bytes).unwrap();
+    let (buffer, authority, mut accounts) = partly_uploaded(&mollusk, &proof, claims);
+    for step in 0..staged::CLAIMS_STEPS {
+        accounts = mollusk
+            .process_and_validate_instruction(
+                &verify(&buffer, &authority, step as u16, None),
+                &accounts,
+                &[Check::success()],
+            )
+            .resulting_accounts;
+    }
+    // The rest of the proof arrives, with a byte of a Merkle path changed.
+    let at = proof.bytes.len() - 100;
+    proof.bytes[at] ^= 1;
+    let rest = write_chunk(&buffer, &authority, claims, &proof.bytes[claims..]);
+    accounts = mollusk
+        .process_instruction(&rest, &accounts)
+        .resulting_accounts;
+    let mut rejected = false;
+    for step in staged::CLAIMS_STEPS..usize::from(VERIFY_STEPS) {
+        let result =
+            mollusk.process_instruction(&verify(&buffer, &authority, step as u16, None), &accounts);
+        if result.program_result.is_err() {
+            rejected = true;
+            break;
+        }
+        accounts = result.resulting_accounts;
+    }
+    assert!(rejected);
+}
+
+#[test]
+fn a_chunk_must_continue_the_upload() {
+    let mollusk = mollusk();
+    let proof = real_proof();
+    let (buffer, authority, accounts) = partly_uploaded(&mollusk, &proof, 100);
+    for offset in [0, 50, 101, 200] {
+        let ix = write_chunk(&buffer, &authority, offset, &[7; 10]);
+        mollusk.process_and_validate_instruction(
+            &ix,
+            &accounts,
+            &[Check::err(ProgramError::Custom(
+                ProofError::UnexpectedOffset.code(),
+            ))],
+        );
     }
 }

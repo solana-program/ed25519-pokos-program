@@ -7,12 +7,17 @@
 //!    same transaction.  Account creation and initialization must share a transaction:
 //!    otherwise another party can initialize the account first.
 //! 2. The client writes the proof with [`WriteProof`], a chunk of at most [`MAX_CHUNK_LEN`]
-//!    bytes per transaction.  Chunks can go in any order, and in parallel.
+//!    bytes per transaction, front to back: a chunk begins where the written part ends.  The
+//!    proof is in the upload layout of the verifier, which puts what the first steps read, the
+//!    head and the tail, before the openings.
 //! 3. The client sends [`Verify`] for steps `0` to `VERIFY_STEPS - 1`, in order, one per
 //!    transaction.  Each transaction should request the compute budget and the heap that
-//!    [`STEP_COMPUTE_UNIT_LIMIT`] and [`STEP_HEAP_BYTES`] name.  Step `0` freezes the proof.
-//!    The last step needs a context state account, created beforehand and owned by this
-//!    program, and stores the verified statement in it.
+//!    [`STEP_COMPUTE_UNIT_LIMIT`] and [`STEP_HEAP_BYTES`] name.  The first steps read the
+//!    head and the tail alone, so they run while the openings are still being written, in
+//!    the same transactions as the writes (see `upload_and_verify`); the others need the
+//!    whole proof.  The last step needs a context state account, created beforehand and
+//!    owned by this program, and stores the verified statement in it.  Every step needs the
+//!    signature of the buffer's authority.
 //! 4. The client closes the proof buffer with [`CloseProofBuffer`], which returns its
 //!    lamports, and later closes the context state with [`CloseContextState`].
 //!
@@ -49,6 +54,15 @@ pub const WRITE_OVERHEAD: usize = 2 * 64 + 16 + 4 * 32 + 32 + 16 + 5 + 100;
 /// The most proof bytes one [`ProofInstruction::WriteProof`] carries, so that the
 /// transaction fits in [`MAX_TRANSACTION_SIZE`].
 pub const MAX_CHUNK_LEN: usize = MAX_TRANSACTION_SIZE - WRITE_OVERHEAD;
+
+/// What a transaction that writes a chunk and runs a verification step takes besides the
+/// proof bytes, beyond a plain write: the key of the Compute Budget program and its two
+/// instructions, the step's instruction, and the context state and its authority that the
+/// last step names.
+pub const FUSED_EXTRA: usize = 32 + 2 * 8 + 10 + 2 * 32 + 4 + 36;
+
+/// The most proof bytes a transaction carries when it also runs a verification step.
+pub const MAX_FUSED_CHUNK_LEN: usize = MAX_CHUNK_LEN - FUSED_EXTRA;
 
 /// The instructions of the program.  The first byte of the instruction data is the
 /// discriminator.
@@ -220,23 +234,32 @@ mod builders {
         )
     }
 
-    /// The instructions that write `proof` into `buffer`, a chunk each.
+    /// The instruction that writes `chunk` at `offset` of the proof in `buffer`.  The chunk
+    /// must begin where the uploaded part of the proof ends.
+    pub fn write_chunk(
+        buffer: &Address,
+        authority: &Address,
+        offset: usize,
+        chunk: &[u8],
+    ) -> Instruction {
+        instruction(
+            &ProofInstruction::WriteProof {
+                offset: offset as u32,
+                data: chunk.to_vec(),
+            },
+            alloc::vec![
+                AccountMeta::new(*buffer, false),
+                AccountMeta::new_readonly(*authority, true),
+            ],
+        )
+    }
+
+    /// The instructions that write `proof` into `buffer`, a chunk each, to send in order.
     pub fn write_proof(buffer: &Address, authority: &Address, proof: &[u8]) -> Vec<Instruction> {
         proof
             .chunks(MAX_CHUNK_LEN)
             .enumerate()
-            .map(|(i, chunk)| {
-                instruction(
-                    &ProofInstruction::WriteProof {
-                        offset: (i * MAX_CHUNK_LEN) as u32,
-                        data: chunk.to_vec(),
-                    },
-                    alloc::vec![
-                        AccountMeta::new(*buffer, false),
-                        AccountMeta::new_readonly(*authority, true),
-                    ],
-                )
-            })
+            .map(|(i, chunk)| write_chunk(buffer, authority, i * MAX_CHUNK_LEN, chunk))
             .collect()
     }
 
@@ -312,6 +335,82 @@ mod builders {
             .collect()
     }
 
+    /// Where the steps that read the proof stop needing more of it.
+    #[derive(Clone, Copy, Debug)]
+    pub struct UploadPlan {
+        /// The leading steps that need only the first `claims_len` bytes of the proof.
+        pub claims_steps: usize,
+        /// The bytes those steps need: the head and the tail of the upload layout.
+        pub claims_len: usize,
+    }
+
+    /// The instructions of every transaction that uploads `proof`, which is in the upload
+    /// layout, and verifies it, in the order to send them.
+    ///
+    /// The steps that need the head and the tail alone run while the openings are still being
+    /// uploaded, so a transaction writes a chunk and runs a step.  The first ones only write,
+    /// up to the point where the head and the tail are there.
+    ///
+    /// The last step needs the context state and its authority.
+    pub fn upload_and_verify(
+        buffer: &Address,
+        buffer_authority: &Address,
+        context_state: &Address,
+        context_state_authority: &Address,
+        proof: &[u8],
+        plan: UploadPlan,
+    ) -> Vec<Vec<Instruction>> {
+        let needs = |step: usize| {
+            if step < plan.claims_steps {
+                plan.claims_len.min(proof.len())
+            } else {
+                proof.len()
+            }
+        };
+        let steps = usize::from(VERIFY_STEPS);
+        let (mut written, mut step) = (0, 0);
+        let mut transactions = Vec::new();
+        while step < steps {
+            let step_ix = |step: usize| {
+                let last = step + 1 == steps;
+                verify_step(
+                    buffer,
+                    buffer_authority,
+                    step as u16,
+                    last.then_some((context_state, context_state_authority)),
+                )
+            };
+            let remaining = proof.len() - written;
+            let mut ixs = Vec::new();
+            let fused = remaining.min(MAX_FUSED_CHUNK_LEN);
+            if written + fused >= needs(step) {
+                // Writes the rest of what the step needs, or nothing, and runs the step.
+                if fused > 0 {
+                    ixs.push(write_chunk(
+                        buffer,
+                        buffer_authority,
+                        written,
+                        &proof[written..written + fused],
+                    ));
+                    written += fused;
+                }
+                ixs.extend(step_ix(step));
+                step += 1;
+            } else {
+                let plain = remaining.min(MAX_CHUNK_LEN);
+                ixs.push(write_chunk(
+                    buffer,
+                    buffer_authority,
+                    written,
+                    &proof[written..written + plain],
+                ));
+                written += plain;
+            }
+            transactions.push(ixs);
+        }
+        transactions
+    }
+
     /// The instruction that closes `buffer`.
     pub fn close_proof_buffer(
         buffer: &Address,
@@ -347,8 +446,8 @@ mod builders {
 
 #[cfg(feature = "std")]
 pub use builders::{
-    close_context_state, close_proof_buffer, initialize_proof_buffer, verify, verify_step,
-    verify_steps, write_proof,
+    UploadPlan, close_context_state, close_proof_buffer, initialize_proof_buffer,
+    upload_and_verify, verify, verify_step, verify_steps, write_chunk, write_proof,
 };
 
 #[cfg(test)]
@@ -420,6 +519,60 @@ mod tests {
                 Some(ProofInstruction::Verify { step: i as u16 })
             );
         }
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn the_upload_schedule_writes_in_order_and_runs_the_steps_in_order() {
+        use solana_address::Address;
+
+        let [buffer, authority, state, state_authority] =
+            [1, 2, 3, 4].map(|i| Address::from([i; 32]));
+        let proof: Vec<u8> = (0..65_753).map(|i| i as u8).collect();
+        let plan = UploadPlan {
+            claims_steps: 17,
+            claims_len: 18_000,
+        };
+        let transactions =
+            upload_and_verify(&buffer, &authority, &state, &state_authority, &proof, plan);
+
+        let (mut written, mut next_step) = (0, 0u16);
+        for ixs in &transactions {
+            let mut writes = 0;
+            let mut steps = 0;
+            for ix in ixs.iter().filter(|ix| ix.program_id == crate::ID) {
+                match ProofInstruction::unpack(&ix.data).unwrap() {
+                    ProofInstruction::WriteProof { offset, data } => {
+                        assert_eq!(offset as usize, written);
+                        written += data.len();
+                        writes += data.len();
+                    }
+                    ProofInstruction::Verify { step } => {
+                        assert_eq!(step, next_step);
+                        // A step has what it reads.
+                        let needs = if usize::from(step) < plan.claims_steps {
+                            plan.claims_len
+                        } else {
+                            proof.len()
+                        };
+                        assert!(written >= needs, "step {step} ran with {written} bytes");
+                        next_step += 1;
+                        steps += 1;
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            // A transaction that runs a step carries less, to leave room for the step.
+            let limit = if steps > 0 {
+                MAX_FUSED_CHUNK_LEN
+            } else {
+                MAX_CHUNK_LEN
+            };
+            assert!(writes <= limit);
+            assert!(steps <= 1);
+        }
+        assert_eq!(written, proof.len());
+        assert_eq!(next_step, VERIFY_STEPS);
     }
 
     #[test]

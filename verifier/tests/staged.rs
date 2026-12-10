@@ -62,7 +62,7 @@ fn a_wrong_accumulator_fails_the_final_comparison() {
             step,
         )
     };
-    for step in 0..STEPS - 1 {
+    for step in 0..=staged::AIR_FINAL_STEP - 1 {
         run(&mut scratch, step).unwrap();
     }
     let accumulator = read_challenge(&scratch, Slot::Accumulator).unwrap();
@@ -72,5 +72,8 @@ fn a_wrong_accumulator_fails_the_final_comparison() {
         &(accumulator + Challenge::ONE),
     )
     .unwrap();
-    assert_eq!(run(&mut scratch, STEPS - 1), Err(staged::Error::Rejected));
+    assert_eq!(
+        run(&mut scratch, staged::AIR_FINAL_STEP),
+        Err(staged::Error::Rejected)
+    );
 }

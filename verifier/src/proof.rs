@@ -4,10 +4,18 @@
 //! cryptography repository) field by field.  A field element is its canonical `u32`, a
 //! digest is 32 bytes, and every vector has a `u64` little-endian length.
 //!
-//! TODO: share these types with the prover's encoder once the prover moves into this
-//! repository.
+//! The prover writes the head, the openings and then the tail.  This crate reads another
+//! order, the upload layout: the head, the tail and then the openings.  What the transcript
+//! and the AIR need is the head and the tail, a few kilobytes, so a client uploads them
+//! first and the steps that need nothing else can run while the openings are still being
+//! uploaded.  [`to_upload_layout`] converts the prover's encoding.
+//!
+//! TODO: share these types with the prover's encoder, and let it write the upload layout,
+//! once the prover moves into this repository.
 
+use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use p3_field::BasedVectorSpace;
 use p3_field::integers::QuotientMap;
@@ -21,6 +29,11 @@ use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig
 
 /// Largest encoded proof the verifier decodes.
 pub const MAX_PROOF_BYTES: usize = 1 << 20;
+
+/// The input commitments of a proof: the random codewords, the trace and the quotient.
+pub const INPUT_BATCHES: usize = 3;
+/// The rounds of FRI folding of a proof.
+pub const ROUNDS: usize = 2;
 
 /// A proof under the configuration of the seed chain.
 pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
@@ -117,6 +130,10 @@ pub fn decode_proof(bytes: &[u8]) -> Option<SeedChainStarkProof> {
     decode_parts(bytes, Need::All)
 }
 
+/// Where the openings of the input commitments and of the folding rounds are, each as the
+/// range of its bytes.
+type Spans = (Vec<Range<usize>>, Vec<Range<usize>>);
+
 /// A cursor that measures the wire form without reading it.
 struct Walker<'a> {
     bytes: &'a [u8],
@@ -137,6 +154,57 @@ impl Walker<'_> {
         (len <= self.bytes.len() - self.at).then_some(len)
     }
 
+    /// Skips the head: three caps, the opened values, the hidden openings, the witness, the
+    /// commitments of the folding rounds and their witnesses.
+    fn skip_head(&mut self) -> Option<()> {
+        for _ in 0..3 {
+            self.skip_vecs(1, DIGEST_BYTES)?;
+        }
+        self.skip_vecs(1, 16)?;
+        self.skip_vecs(1, 16)?;
+        self.skip_vecs(2, 16)?;
+        self.skip_vecs(1, 16)?;
+        self.skip_vecs(4, 16)?;
+        self.skip(4)?;
+        self.skip_vecs(2, DIGEST_BYTES)?;
+        self.skip_vecs(1, 4)
+    }
+
+    /// Skips the tail: the final polynomial, the witness of the queries, the degree and the
+    /// witness of the out-of-domain point.
+    fn skip_tail(&mut self) -> Option<()> {
+        self.skip_vecs(1, 16)?;
+        self.skip(4 + 1 + 4)
+    }
+
+    /// Skips the openings of the input commitments and then of the folding rounds, and
+    /// returns where each starts and ends.  There must be as many as a proof has.
+    fn skip_openings(&mut self) -> Option<Spans> {
+        let mut inputs = Vec::new();
+        if self.len()? != INPUT_BATCHES {
+            return None;
+        }
+        for _ in 0..INPUT_BATCHES {
+            let start = self.at;
+            self.skip_vecs(3, 4)?;
+            self.skip_vecs(3, 4)?;
+            self.skip_vecs(1, DIGEST_BYTES)?;
+            inputs.push(start..self.at);
+        }
+        let mut rounds = Vec::new();
+        if self.len()? != ROUNDS {
+            return None;
+        }
+        for _ in 0..ROUNDS {
+            let start = self.at;
+            self.skip_vecs(2, 16)?;
+            self.skip_vecs(3, 4)?;
+            self.skip_vecs(1, DIGEST_BYTES)?;
+            rounds.push(start..self.at);
+        }
+        Some((inputs, rounds))
+    }
+
     /// Skips `depth` nested vectors of items of `item_len` bytes.
     fn skip_vecs(&mut self, depth: usize, item_len: usize) -> Option<()> {
         let len = self.len()?;
@@ -147,57 +215,76 @@ impl Walker<'_> {
     }
 }
 
-/// Decodes the parts of a proof that `need` names from untrusted bytes.
+/// Converts a proof from the encoding of the prover to the upload layout.
 ///
-/// The whole of the bytes is measured and so checked to be one proof's encoding, but only
-/// the named parts are read.  `None` as for [`decode_proof`], for the parts read.
+/// Returns `None` if the bytes are not the encoding of a proof.
+pub fn to_upload_layout(prover: &[u8]) -> Option<Vec<u8>> {
+    if prover.len() > MAX_PROOF_BYTES {
+        return None;
+    }
+    let mut walker = Walker {
+        bytes: prover,
+        at: 0,
+    };
+    walker.skip_head()?;
+    let head_end = walker.at;
+    walker.skip_openings()?;
+    let tail_start = walker.at;
+    walker.skip_tail()?;
+    if walker.at != prover.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(prover.len());
+    out.extend_from_slice(&prover[..head_end]);
+    out.extend_from_slice(&prover[tail_start..]);
+    out.extend_from_slice(&prover[head_end..tail_start]);
+    Some(out)
+}
+
+/// How many bytes of a proof in the upload layout the steps that need the claims alone read:
+/// the head and the tail.  Those bytes must be uploaded before such a step runs.
+///
+/// Returns `None` if the bytes do not begin with a head and a tail.
+pub fn claims_len(upload: &[u8]) -> Option<usize> {
+    let mut walker = Walker {
+        bytes: upload,
+        at: 0,
+    };
+    walker.skip_head()?;
+    walker.skip_tail()?;
+    Some(walker.at)
+}
+
+/// Decodes the parts of a proof in the upload layout that `need` names from untrusted bytes.
+///
+/// For [`Need::Claims`] only the head and the tail are measured, and `bytes` may end after
+/// them.  For any other need the whole of the bytes is measured and so checked to be one
+/// proof's encoding, but only the named parts are read.  `None` as for [`decode_proof`], for
+/// the parts read.
 pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
     if bytes.len() > MAX_PROOF_BYTES {
         return None;
     }
     let mut walker = Walker { bytes, at: 0 };
-
-    // The head: three caps, the opened values, the hidden openings, the witness, the
-    // commitments of the folding rounds and their witnesses.
-    for _ in 0..3 {
-        walker.skip_vecs(1, DIGEST_BYTES)?;
-    }
-    walker.skip_vecs(1, 16)?;
-    walker.skip_vecs(1, 16)?;
-    walker.skip_vecs(2, 16)?;
-    walker.skip_vecs(1, 16)?;
-    walker.skip_vecs(4, 16)?;
-    walker.skip(4)?;
-    walker.skip_vecs(2, DIGEST_BYTES)?;
-    walker.skip_vecs(1, 4)?;
+    walker.skip_head()?;
     let head_end = walker.at;
+    walker.skip_tail()?;
+    let tail_end = walker.at;
 
     // The openings of the input commitments and of the folding rounds: where each starts.
-    let mut input_spans = Vec::new();
-    for _ in 0..walker.len()? {
-        let start = walker.at;
-        walker.skip_vecs(3, 4)?;
-        walker.skip_vecs(3, 4)?;
-        walker.skip_vecs(1, DIGEST_BYTES)?;
-        input_spans.push(start..walker.at);
-    }
-    let mut round_spans = Vec::new();
-    for _ in 0..walker.len()? {
-        let start = walker.at;
-        walker.skip_vecs(2, 16)?;
-        walker.skip_vecs(3, 4)?;
-        walker.skip_vecs(1, DIGEST_BYTES)?;
-        round_spans.push(start..walker.at);
-    }
-    let tail_start = walker.at;
-    walker.skip_vecs(1, 16)?;
-    walker.skip(4 + 1 + 4)?;
-    if walker.at != bytes.len() {
-        return None;
-    }
+    // A step that needs the claims alone leaves them, which may not be uploaded yet.
+    let (input_spans, round_spans) = if need == Need::Claims {
+        (vec![0..0; INPUT_BATCHES], vec![0..0; ROUNDS])
+    } else {
+        let spans = walker.skip_openings()?;
+        if walker.at != bytes.len() {
+            return None;
+        }
+        spans
+    };
 
     let head: WireHead = wincode::deserialize_exact(&bytes[..head_end]).ok()?;
-    let tail: WireTail = wincode::deserialize_exact(&bytes[tail_start..]).ok()?;
+    let tail: WireTail = wincode::deserialize_exact(&bytes[head_end..tail_end]).ok()?;
 
     let empty_opening = || BatchMultiOpening {
         opened_values: Vec::new(),

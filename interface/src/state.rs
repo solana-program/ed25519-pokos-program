@@ -54,6 +54,9 @@ pub struct ProofBufferHeader {
     pub statement: Ed25519PokosStatement,
     /// Length of the proof, in bytes.
     pub proof_len: [u8; 4],
+    /// How many bytes of the proof are uploaded.  The proof is written front to back, and a
+    /// byte below this mark never changes, so a verification step can rely on what it read.
+    pub written: [u8; 4],
     /// A [`BufferStatus`].
     pub status: u8,
     /// The number of the next verification step.
@@ -67,6 +70,11 @@ impl ProofBufferHeader {
     /// Length of the proof.
     pub fn proof_len(&self) -> usize {
         u32::from_le_bytes(self.proof_len) as usize
+    }
+
+    /// The uploaded prefix of the proof.
+    pub fn written(&self) -> usize {
+        u32::from_le_bytes(self.written) as usize
     }
 
     /// The next verification step.

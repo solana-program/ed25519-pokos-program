@@ -152,7 +152,7 @@ fn chunks_land_at_their_offsets() {
     let f = Fixture::new();
     let mut accounts = f.initialized();
     let proof: Vec<u8> = (0..PROOF_LEN).map(|i| (i % 251) as u8).collect();
-    for ix in write_proof(&f.buffer, &f.authority, &proof).iter().rev() {
+    for ix in write_proof(&f.buffer, &f.authority, &proof).iter() {
         accounts = f.run(ix, &accounts, &[Check::success()]).resulting_accounts;
     }
     let start = ProofBufferHeader::LEN + SCRATCH_LEN;
@@ -163,11 +163,8 @@ fn chunks_land_at_their_offsets() {
 fn a_chunk_past_the_end_or_from_a_stranger_is_rejected() {
     let f = Fixture::new();
     let accounts = f.initialized();
-    let late = write_proof(&f.buffer, &f.authority, &[0; 10]).remove(0);
-    let mut data = late.data.clone();
-    data[1..5].copy_from_slice(&(PROOF_LEN as u32 - 5).to_le_bytes());
-    let late = Instruction { data, ..late };
-    f.run(&late, &accounts, &[custom(ProofError::ChunkOutOfBounds)]);
+    let long = write_proof(&f.buffer, &f.authority, &vec![0; PROOF_LEN + 1]).remove(0);
+    f.run(&long, &accounts, &[custom(ProofError::ChunkOutOfBounds)]);
 
     let stranger = Pubkey::new_unique();
     let ix = write_proof(&f.buffer, &stranger, &[0; 10]).remove(0);
