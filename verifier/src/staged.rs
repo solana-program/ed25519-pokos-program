@@ -696,12 +696,3 @@ fn air_step(prepared: &Prepared, scratch: &mut [u8], step: usize) -> Result<(), 
     }
     write_challenge(scratch, Slot::Accumulator, &accumulator)
 }
-
-/// The challenges the AIR constraints are checked at, once every step has passed.
-pub fn challenges(scratch: &[u8]) -> Result<crate::opening::Challenges, Error> {
-    let plan = Plan::read(scratch, ROUNDS)?;
-    Ok(crate::opening::Challenges {
-        alpha: plan.alpha_stark,
-        zeta: plan.zeta,
-    })
-}

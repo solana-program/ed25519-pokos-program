@@ -268,14 +268,6 @@ pub fn write_periodic(scratch: &mut [u8], column: usize, value: &Challenge) -> R
     Ok(())
 }
 
-/// Reads the value of periodic column `column` at `zeta` back.
-pub fn read_periodic(scratch: &[u8], column: usize) -> Result<Challenge, Error> {
-    if scratch.len() < LEN || column >= ed25519_pokos_air::PERIODIC_COLS {
-        return Err(Error::Scratch);
-    }
-    get_challenge(&scratch[PERIODIC + column * CHALLENGE_LEN..])
-}
-
 /// Reads the values of all the periodic columns at `zeta` back, as canonical coefficients.
 ///
 /// Only the program writes them, as canonical values, so they are not checked again.

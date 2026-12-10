@@ -257,10 +257,6 @@ pub fn verify_openings(
     Ok(Challenges { alpha, zeta })
 }
 
-/// How many Merkle verifications the opening argument makes: one for each of the three
-/// input commitments, and one for each round of FRI folding.
-pub const MERKLE_CHECKS: usize = 5;
-
 /// Decodes `proof` and verifies its openings against the statement, running the Merkle
 /// verification `merkle` names, or none of them if it is `None`.
 ///
