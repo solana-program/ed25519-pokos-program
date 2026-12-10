@@ -19,15 +19,20 @@ layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-p
 
 1. `InitializeProofBuffer`, in the same transaction that creates the account, records the
    statement (public key, commitment, context) and the proof length.
-2. `WriteProof` uploads the proof in chunks of at most `MAX_CHUNK_LEN` (3671) bytes, so about
-   18 transactions.  Chunks may arrive in any order.
+2. `WriteProof` uploads the proof in chunks of at most `MAX_CHUNK_LEN` (3671) bytes, front to
+   back: a chunk must begin where the written part ends, so a written byte never changes.
+   The proof is in the upload layout (`verifier::proof::to_upload_layout` converts the
+   prover's encoding): the head and the tail first, then the openings.
 3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (25), strictly in order, one per
-   transaction.  Each needs a 1.4M compute unit limit and a 256 KB heap.  Step 0 freezes the
-   proof.  The last step compares the two sides of the AIR check, writes a
-   `ProofContextState` and marks the buffer `Verified`.
+   transaction, signed by the buffer's authority.  Each needs a 1.4M compute unit limit and
+   a 256 KB heap.  The first `CLAIMS_STEPS` (17) read the head and the tail alone, so they
+   run in the same transactions that write the openings; the rest need the whole proof.  The
+   last step compares the two sides of the AIR check, writes a `ProofContextState` and marks
+   the buffer `Verified`.  `upload_and_verify` builds all these transactions.
 4. `CloseProofBuffer` and, later, `CloseContextState` return the lamports.
 
-In total that is about 45 transactions.  The transaction size is the 4096 bytes of v1
+In total that is about 31 transactions: the one that creates the buffer, 29 that upload
+and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
 transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
 
 ## How the verification is cut up
@@ -35,18 +40,23 @@ transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithme
 `verifier/src/staged.rs` splits the work into units, and `UNITS_PER_STEP` maps units to steps
 so that each step stays under 1.33M compute units, leaving room under the 1.4M limit:
 
-* the opening: transcript replay, the queries (2 per step), the three input batches and the
-  two FRI rounds, 13 units;
+* the transcript replay, 3 units;
 * the periodic columns at the out-of-domain point: weights and sparse columns, then the
   compact base-point table 2 entries per step, 9 units;
 * the AIR constraints, in 32 sections grouped by `AIR_PLAN` into 6 units, the last one also
-  finishing the comparison.
+  finishing the comparison;
+* the openings: the queries (2 per step), the three input batches and the two FRI rounds,
+  10 units.
+
+The first three kinds need the head and the tail of the proof only, which is what lets them
+run while the openings are uploaded.
 
 State travels in the scratch area of the buffer (`SCRATCH_LEN`, 96 KB): challenges,
 accumulators, weights, periodic values, challenger snapshots and the opened rows.  A step
-cannot be skipped, because `Verify` must name the buffer's next step, and a changed byte of
-the proof makes some step fail, because every step re-reads the proof from the buffer and the
-Merkle and FRI checks bind it.
+cannot be skipped, because `Verify` must name the buffer's next step.  A step reads only
+bytes that are written, and a written byte never changes, so what a step read is what the
+later steps read; a changed byte of the proof makes some step fail, because the Merkle and
+FRI checks bind it.
 
 Costs that shaped the code, measured on SBF: a plonky3 extension multiplication is about 174
 compute units against 56 for the hand-written `raw::mul`, so the AIR folds over `RawExt`; the
@@ -85,9 +95,8 @@ program tests load `target/deploy/*.so`, which `make test` builds first.  Tests 
 
 ## Security notes
 
-* A buffer is bound to its authority: only the authority writes, runs the steps and closes it, and
-  nobody can write after step 0.  Running the steps needs the signature too, so nobody can
-  take over the last step and pick the owner of the context state.
+* A buffer is bound to its authority: only the authority writes, runs the steps and closes it,
+  so nobody can take over the last step and pick the owner of the context state.
 * The statement is fixed at initialization and the verifier derives the public values from
   it; the proof cannot choose them.
 * Verification is only as sound as the parameters: 9 queries, 12 bits of proof of work and a
