@@ -86,26 +86,27 @@ pub enum Slot {
     Accumulator,
 }
 
+impl Slot {
+    fn offset(self) -> usize {
+        match self {
+            Self::Zeta => ZETA,
+            Self::AlphaStark => ALPHA_STARK,
+            Self::Alpha => ALPHA,
+            Self::Accumulator => ACCUMULATOR,
+        }
+    }
+}
+
 /// Saves a challenge.
 pub fn write_challenge(scratch: &mut [u8], slot: Slot, value: &Challenge) -> Result<(), Error> {
-    let at = match slot {
-        Slot::Zeta => ZETA,
-        Slot::AlphaStark => ALPHA_STARK,
-        Slot::Alpha => ALPHA,
-        Slot::Accumulator => ACCUMULATOR,
-    };
+    let at = slot.offset();
     put_challenge(scratch.get_mut(at..).ok_or(Error::Scratch)?, value);
     Ok(())
 }
 
 /// Reads a challenge back.
 pub fn read_challenge(scratch: &[u8], slot: Slot) -> Result<Challenge, Error> {
-    let at = match slot {
-        Slot::Zeta => ZETA,
-        Slot::AlphaStark => ALPHA_STARK,
-        Slot::Alpha => ALPHA,
-        Slot::Accumulator => ACCUMULATOR,
-    };
+    let at = slot.offset();
     get_challenge(scratch.get(at..).ok_or(Error::Scratch)?)
 }
 
