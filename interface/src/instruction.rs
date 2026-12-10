@@ -3,7 +3,7 @@
 //! The life of a proof, as the instructions follow it:
 //!
 //! 1. The client creates the proof buffer account with the System Program, owned by this
-//!    program and sized by [`proof_buffer_len`], and sends [`InitializeProofBuffer`] in the
+//!    program and sized by [`proof_buffer_len`](crate::state::proof_buffer_len), and sends [`InitializeProofBuffer`] in the
 //!    same transaction.  Account creation and initialization must share a transaction:
 //!    otherwise another party can initialize the account first.
 //! 2. The client writes the proof with [`WriteProof`], a chunk of at most [`MAX_CHUNK_LEN`]
@@ -30,7 +30,6 @@
 use alloc::vec::Vec;
 
 use crate::proof_data::Ed25519PokosStatement;
-use crate::state::proof_buffer_len;
 
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
 pub const VERIFY_STEPS: u16 = 25;
@@ -192,11 +191,6 @@ impl ProofInstruction {
             _ => return None,
         })
     }
-}
-
-/// The length of the proof buffer account for a proof of `proof_len` bytes.
-pub const fn buffer_account_len(proof_len: usize) -> usize {
-    proof_buffer_len(proof_len)
 }
 
 #[cfg(feature = "std")]
