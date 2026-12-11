@@ -1,5 +1,5 @@
 [workspace]
-members = ["interface", "program", "prover", "verifier"]
+members = ["air", "interface", "program", "prover", "verifier"]
 resolver = "2"
 
 [workspace.package]
@@ -23,14 +23,19 @@ check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_arch, values("bpf")
 [workspace.dependencies]
 # Workspace crates
 solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0", default-features = false }
+solana-ed25519-pokos-verifier = { path = "verifier", version = "0.1.0" }
+
+# The AIR is shared by the prover and the verifier.
+ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 # Prover
 num-bigint = "0.5"
 rand = "0.10.2"
 sha2 = { version = "0.11.0", default-features = false }
 solana-ed25519 = "0.3.0"
-wincode = { version = "0.6.3", default-features = false, features = ["alloc", "derive"] }
 zeroize = { version = "1", default-features = false }
+
+wincode = { version = "0.6.3", default-features = false, features = ["alloc", "derive"] }
 
 # Plonky3, pinned to the version the prover uses.
 p3-air = { version = "=0.9.0-rc.2", default-features = false }
@@ -45,12 +50,22 @@ p3-matrix = { version = "=0.9.0-rc.2", default-features = false }
 p3-merkle-tree = { version = "=0.9.0-rc.2", default-features = false }
 p3-symmetric = { version = "=0.9.0-rc.2", default-features = false }
 p3-uni-stark = { version = "=0.9.0-rc.2", default-features = false }
+p3-util = { version = "=0.9.0-rc.2", default-features = false }
 
-# Interface
+# On-chain program
+pinocchio = "0.11.2"
+solana-address = "2"
 bytemuck = "1.25.0"
 bytemuck_derive = "1.10.2"
-solana-address = "2"
+
+# Solana SDK
+solana-account = "5"
 solana-instruction = "4"
+solana-program-error = "3"
+solana-pubkey = "4"
+
+# Testing
+mollusk-svm = "0.18"
 
 [profile.release]
 lto = "thin"
