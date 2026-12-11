@@ -12,7 +12,6 @@ use solana_ed25519_pokos_interface::instruction::{
     STEP_COMPUTE_UNIT_LIMIT, STEP_HEAP_BYTES, UploadPlan, VERIFY_STEPS, initialize_proof_buffer,
     upload_and_verify, verify, write_chunk, write_proof,
 };
-use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
     BufferStatus, ProofBufferHeader, ProofContextState, proof_buffer_len,
 };
@@ -21,34 +20,12 @@ use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
 
-struct Proof {
-    statement: Ed25519PokosStatement,
-    bytes: Vec<u8>,
-}
+mod common;
 
-fn real_proof() -> Proof {
-    let envelope = include_bytes!("../../verifier/tests/data/proof_seed7_ctx3.bin");
-    let len = u64::from_be_bytes(envelope[136..144].try_into().unwrap()) as usize;
-    Proof {
-        statement: Ed25519PokosStatement {
-            commit_of_seed: envelope[8..72].try_into().unwrap(),
-            public_key: envelope[72..104].try_into().unwrap(),
-            context: envelope[104..136].try_into().unwrap(),
-        },
-        bytes: solana_ed25519_pokos_verifier::proof::to_upload_layout(&envelope[144..144 + len])
-            .expect("the prover's encoding"),
-    }
-}
+use common::{Proof, custom, owned, owned_with, real_proof};
 
 fn mollusk() -> Mollusk {
-    // SAFETY: every test sets the same value before any thread reads it for the binary.
-    unsafe {
-        std::env::set_var(
-            "SBF_OUT_DIR",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy"),
-        );
-    }
-    let mut mollusk = Mollusk::new(&ID, "solana_ed25519_pokos_program");
+    let mut mollusk = common::mollusk();
     let mut budget = *mollusk.compute_budget();
     // POKOS_UNLIMITED=1 lifts the limit, to measure a step that does not fit yet.
     budget.compute_unit_limit = if std::env::var_os("POKOS_UNLIMITED").is_some() {
@@ -65,15 +42,7 @@ fn mollusk() -> Mollusk {
 fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
     let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let mut accounts = vec![
-        (
-            buffer,
-            Account {
-                lamports: 1_000_000,
-                data: vec![0; proof_buffer_len(proof.bytes.len())],
-                owner: ID,
-                ..Account::default()
-            },
-        ),
+        (buffer, owned(proof_buffer_len(proof.bytes.len()))),
         (authority, Account::default()),
     ];
     let init = initialize_proof_buffer(
@@ -105,15 +74,7 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
     let proof = real_proof();
     let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
     let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
-    accounts.push((
-        state,
-        Account {
-            lamports: 1_000_000,
-            data: vec![0; ProofContextState::LEN],
-            owner: ID,
-            ..Account::default()
-        },
-    ));
+    accounts.push((state, owned(ProofContextState::LEN)));
     accounts.push((authority, Account::default()));
 
     let mut most = 0;
@@ -154,9 +115,7 @@ fn a_step_cannot_be_skipped() {
     mollusk.process_and_validate_instruction(
         &verify(&buffer, &buffer_authority, 1, None),
         &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::InvalidBufferState.code(),
-        ))],
+        &[custom(ProofError::InvalidBufferState)],
     );
 }
 
@@ -198,17 +157,13 @@ fn an_uploaded_byte_cannot_be_overwritten_once_a_step_ran() {
     mollusk.process_and_validate_instruction(
         &write,
         &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::UnexpectedOffset.code(),
-        ))],
+        &[custom(ProofError::UnexpectedOffset)],
     );
     // Step 0 cannot run twice either.
     mollusk.process_and_validate_instruction(
         &verify(&buffer, &authority, 0, None),
         &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::UnexpectedStep.code(),
-        ))],
+        &[custom(ProofError::UnexpectedStep)],
     );
 }
 
@@ -220,15 +175,7 @@ fn the_context_state_must_be_empty() {
     let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let mut used = vec![0; ProofContextState::LEN];
     used[0] = 1;
-    accounts.push((
-        state,
-        Account {
-            lamports: 1_000_000,
-            data: used,
-            owner: ID,
-            ..Account::default()
-        },
-    ));
+    accounts.push((state, owned_with(used)));
     accounts.push((authority, Account::default()));
     for step in 0..VERIFY_STEPS {
         let last = step + 1 == VERIFY_STEPS;
@@ -258,19 +205,13 @@ fn a_proof_verifies_while_it_is_uploaded() {
     let proof = real_proof();
     let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let (state, state_authority) = (Pubkey::new_unique(), Pubkey::new_unique());
-    let account = |data: Vec<u8>| Account {
-        lamports: 1_000_000,
-        data,
-        owner: ID,
-        ..Account::default()
-    };
     let mut accounts = vec![
         (
             buffer,
-            account(vec![0; proof_buffer_len(proof.bytes.len())]),
+            owned(proof_buffer_len(proof.bytes.len())),
         ),
         (authority, Account::default()),
-        (state, account(vec![0; ProofContextState::LEN])),
+        (state, owned(ProofContextState::LEN)),
         (state_authority, Account::default()),
     ];
     let init = initialize_proof_buffer(
@@ -359,9 +300,7 @@ fn a_step_that_reads_the_openings_waits_for_them() {
     mollusk.process_and_validate_instruction(
         &verify(&buffer, &authority, staged::CLAIMS_STEPS as u16, None),
         &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::ProofIncomplete.code(),
-        ))],
+        &[custom(ProofError::ProofIncomplete)],
     );
 }
 
@@ -374,9 +313,7 @@ fn a_step_cannot_run_before_the_head_and_the_tail_are_there() {
     mollusk.process_and_validate_instruction(
         &verify(&buffer, &authority, 0, None),
         &accounts,
-        &[Check::err(ProgramError::Custom(
-            ProofError::MalformedProof.code(),
-        ))],
+        &[custom(ProofError::MalformedProof)],
     );
 }
 
@@ -425,9 +362,7 @@ fn a_chunk_must_continue_the_upload() {
         mollusk.process_and_validate_instruction(
             &ix,
             &accounts,
-            &[Check::err(ProgramError::Custom(
-                ProofError::UnexpectedOffset.code(),
-            ))],
+            &[custom(ProofError::UnexpectedOffset)],
         );
     }
 }

@@ -5,7 +5,6 @@
 use mollusk_svm::Mollusk;
 use mollusk_svm::result::Check;
 use solana_account::Account;
-use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
     MAX_CHUNK_LEN, close_context_state, close_proof_buffer, initialize_proof_buffer, verify,
@@ -19,33 +18,17 @@ use solana_instruction::Instruction;
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
 
-const PROOF_LEN: usize = 2_000;
+mod common;
 
-fn mollusk() -> Mollusk {
-    // SAFETY: every test sets the same value before any thread reads it for the binary.
-    unsafe {
-        std::env::set_var(
-            "SBF_OUT_DIR",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy"),
-        );
-    }
-    Mollusk::new(&ID, "solana_ed25519_pokos_program")
-}
+use common::{custom, mollusk, owned};
+
+const PROOF_LEN: usize = 2_000;
 
 fn statement() -> Ed25519PokosStatement {
     Ed25519PokosStatement {
         commit_of_seed: [1; 64],
         public_key: [2; 32],
         context: [3; 32],
-    }
-}
-
-fn owned(len: usize) -> Account {
-    Account {
-        lamports: 1_000_000,
-        data: vec![0; len],
-        owner: ID,
-        ..Account::default()
     }
 }
 
@@ -59,10 +42,6 @@ fn wallet() -> Account {
 
 fn header(account: &Account) -> &ProofBufferHeader {
     bytemuck::from_bytes(&account.data[..ProofBufferHeader::LEN])
-}
-
-fn custom(error: ProofError) -> Check<'static> {
-    Check::err(ProgramError::Custom(error.code()))
 }
 
 struct Fixture {
