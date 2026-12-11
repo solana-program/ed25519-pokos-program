@@ -63,7 +63,8 @@
 
 use alloc::vec::Vec;
 
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{Algebra, PrimeCharacteristicRing};
+use p3_koala_bear::KoalaBear;
 
 use crate::columns::{
     LIMB_BASE, PAYLOAD_BASE, PERIODIC_SHA_WIDTH, SCALAR_MUL_EXTRA_BASE, SCALAR_MUL_EXTRA_COLS,
@@ -319,14 +320,101 @@ pub fn digits<R: PrimeCharacteristicRing>(bits: &[R], width: usize) -> Vec<R> {
 
 /// The accumulator terms of a value given as bits.
 pub fn value_groups<R: PrimeCharacteristicRing>(bits: &[R]) -> Groups<R> {
-    let groups = digits(bits, GROUP_BITS);
-    core::array::from_fn(|group| groups[group].clone())
+    value_groups_in(bits, 0..ACC_GROUPS)
+}
+
+/// [`value_groups`] for the groups in `wanted` only: the others are zero.
+pub fn value_groups_in<R: PrimeCharacteristicRing>(
+    bits: &[R],
+    wanted: core::ops::Range<usize>,
+) -> Groups<R> {
+    core::array::from_fn(|group| {
+        if wanted.contains(&group) {
+            pack(&bits[group * GROUP_BITS..bits.len().min((group + 1) * GROUP_BITS)])
+        } else {
+            R::ZERO
+        }
+    })
 }
 
 /// The accumulator terms of the product of a value given as bits and a value given as nibbles.
-pub fn product_groups<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> Groups<R> {
-    // nibble · weight, for every weight a position can have within its group, and the
-    // same times 19 for the positions that fold.
+pub fn product_groups<R: Algebra<KoalaBear>>(bits: &[R], nibbles: &[R]) -> Groups<R> {
+    product_groups_in(bits, nibbles, 0..ACC_GROUPS)
+}
+
+/// The highest position a nibble's product reaches is `254 + 4 · (NIBBLES − 1)`, which folds
+/// to position `FOLD_REACH − 1`; a group that starts at or beyond `FOLD_REACH` has no folded
+/// terms.
+const FOLD_REACH: usize = 4 * (NIBBLES - 1);
+
+/// [`product_groups`] for the groups in `wanted` only: the others are zero.
+///
+/// Each group costs about the same, so a verifier with little room can take the groups in
+/// turn.
+///
+/// The product's term for group `g` is `sum_n nibbles[n] * S(n, g)`, where `S(n, g)` adds
+/// the bits whose product with nibble `n` lands in group `g`, each with its weight.  The
+/// weights are consecutive powers of two, so `S(n, g)` is a window of 14 consecutive bits
+/// read as a number, and the bits that fold past bit 254 form a second window that comes
+/// in times 19.  Every window is a difference of two suffix sums of the bits, which are
+/// computed once, so the products of two field elements are the 64 of each group instead of
+/// one for every bit.
+pub fn product_groups_in<R: Algebra<KoalaBear>>(
+    bits: &[R],
+    nibbles: &[R],
+    wanted: core::ops::Range<usize>,
+) -> Groups<R> {
+    let len = bits.len();
+    // `suffix[j] = sum_{i >= j} 2^(i - j) bits[i]`, so that `suffix[len]` is zero.
+    let mut suffix = alloc::vec![R::ZERO; len + 1];
+    for j in (0..len).rev() {
+        suffix[j] = bits[j].clone() + suffix[j + 1].double();
+    }
+    // The powers of two the windows scale by: up to the number of bits, and the shifts of the
+    // windows that start before the first bit.
+    let mut powers = Vec::with_capacity(len + 4 * NIBBLES);
+    let mut power = KoalaBear::ONE;
+    for _ in 0..len + 4 * NIBBLES {
+        powers.push(power);
+        power = power.double();
+    }
+    let two_to = |power: usize| powers[power];
+    // `sum_{k < length} 2^k bits[start + k]`, for the bits that exist.
+    let window = |start: isize, length: usize| -> R {
+        let first = start.max(0) as usize;
+        let end = (start + length as isize).clamp(0, len as isize) as usize;
+        if first >= end {
+            return R::ZERO;
+        }
+        let sum = suffix[first].clone() - suffix[end].clone() * two_to(end - first);
+        if start < 0 {
+            sum * two_to((-start) as usize)
+        } else {
+            sum
+        }
+    };
+
+    let mut groups: Groups<R> = core::array::from_fn(|_| R::ZERO);
+    for group in wanted {
+        // Group `g` holds positions `14 g ..` of the sum, fewer in the last group.
+        let direct_length = GROUP_BITS.min(FIELD_BITS - group * GROUP_BITS);
+        for (n, nibble) in nibbles.iter().enumerate() {
+            let start = (group * GROUP_BITS) as isize - 4 * n as isize;
+            let mut terms = window(start, direct_length);
+            // The folded bits sit 255 further on, and a position past bit 254 is worth 19
+            // times its place; the last group has none.
+            if group * GROUP_BITS < FOLD_REACH {
+                terms += window(start + FIELD_BITS as isize, GROUP_BITS) * KoalaBear::new(19);
+            }
+            groups[group] += nibble.clone() * terms;
+        }
+    }
+    groups
+}
+
+/// The straightforward form of [`product_groups_in`], for the tests to compare it with.
+#[cfg(test)]
+fn product_groups_reference<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> Groups<R> {
     let scaled = |factor: u32| -> Vec<[R; GROUP_BITS]> {
         nibbles
             .iter()
@@ -336,7 +424,6 @@ pub fn product_groups<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> 
             .collect()
     };
     let (direct, folded) = (scaled(1), scaled(19));
-
     let mut groups: Groups<R> = core::array::from_fn(|_| R::ZERO);
     for (i, bit) in bits.iter().enumerate() {
         let mut partial: Groups<R> = core::array::from_fn(|_| R::ZERO);
@@ -360,7 +447,33 @@ pub fn product_groups<R: PrimeCharacteristicRing>(bits: &[R], nibbles: &[R]) -> 
 mod tests {
     use super::*;
     use p3_field::PrimeField32;
-    use p3_koala_bear::KoalaBear;
+
+    #[test]
+    fn product_groups_match_the_straightforward_form() {
+        // Arbitrary field elements stand in for bits and nibbles: the identity is
+        // polynomial, so it holds for any values.
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            KoalaBear::from_u32(state >> 1)
+        };
+        let bits: Vec<KoalaBear> = (0..VALUE_BITS).map(|_| next()).collect();
+        let nibbles: Vec<KoalaBear> = (0..NIBBLES).map(|_| next()).collect();
+        let reference = product_groups_reference(&bits, &nibbles);
+        assert_eq!(product_groups(&bits, &nibbles), reference);
+        // Taking the groups in turn gives the same terms.
+        for wanted in [0..5, 5..10, 10..15, 15..ACC_GROUPS] {
+            let part = product_groups_in(&bits, &nibbles, wanted.clone());
+            for group in 0..ACC_GROUPS {
+                let expected = if wanted.contains(&group) {
+                    reference[group]
+                } else {
+                    KoalaBear::ZERO
+                };
+                assert_eq!(part[group], expected, "group {group} of {wanted:?}");
+            }
+        }
+    }
 
     #[test]
     fn steps_cover_every_window_once() {
