@@ -62,6 +62,7 @@ pub mod columns;
 pub mod constraints;
 pub mod scalar_mul;
 pub mod scalar_mul_constraints;
+pub mod settings;
 pub mod sha512;
 
 use alloc::borrow::Cow;

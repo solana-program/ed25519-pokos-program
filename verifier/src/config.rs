@@ -24,12 +24,8 @@ use crate::hash::Keccak256;
 pub type Val = KoalaBear;
 pub type Challenge = BinomialExtensionField<Val, 4>;
 
-/// Byte length of a Merkle digest.
-pub const DIGEST_BYTES: usize = 32;
-/// Field elements of random salt per Merkle leaf.
-pub const MERKLE_SALT_ELEMS: usize = 5;
-/// Random codewords appended to every committed private matrix.
-pub const NUM_RANDOM_CODEWORDS: usize = 4;
+use ed25519_pokos_air::settings::MERKLE_SALT_ELEMS;
+pub use ed25519_pokos_air::settings::{self, DIGEST_BYTES, NUM_RANDOM_CODEWORDS};
 
 type ByteHash = Keccak256;
 type FieldHash = SerializingHasher<ByteHash>;
@@ -54,21 +50,6 @@ pub type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
 
 /// The STARK configuration of the seed chain.
 pub type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
-
-/// The FRI and transcript settings every proof is made under.
-///
-/// They match `ProofSettings::default()` of the prover.
-pub mod settings {
-    pub const LOG_BLOWUP: usize = 10;
-    pub const LOG_FINAL_POLY_LEN: usize = 6;
-    pub const MAX_LOG_ARITY: usize = 4;
-    pub const NUM_QUERIES: usize = 9;
-    pub const COMMIT_POW_BITS: usize = 12;
-    pub const QUERY_POW_BITS: usize = 12;
-    pub const BATCH_POW_BITS: usize = 12;
-    pub const MERKLE_CAP_HEIGHT: usize = 0;
-    pub const RNG_SEED: u64 = 1;
-}
 
 /// The configuration of the verifier, whose transcript starts from `context`.
 pub fn setup_config(context: &[u8; 32]) -> SeedChainStarkConfig {
