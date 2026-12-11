@@ -253,4 +253,148 @@ mod tests {
             build_seed_chain_trace(&SEED).public_values
         );
     }
+
+    /// Detect complete raw private values appearing as consecutive 16-bit limbs
+    /// in the inspected serialized proof openings. Out-of-domain and FRI openings contain
+    /// polynomial evaluations, not raw trace rows, so these scanners can pass
+    /// even with a non-hiding configuration. This regression detects direct raw
+    /// disclosure, not whether cryptographic hiding works.
+    #[test]
+    fn serialized_proof_openings_omit_raw_private_limbs() {
+        use crate::stark::TRACE_COLS;
+        use crate::stark::config::{Challenge, Val};
+        use p3_field::BasedVectorSpace;
+        use sha2::{Digest, Sha512};
+        use solana_ed25519::ed_sigs::{SigningKey, VerificationKeyBytes};
+
+        fn limbs(bytes: &[u8; 32]) -> Vec<Val> {
+            bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .flat_map(|word| {
+                    let word = u64::from_be_bytes(*word);
+                    (0..4).map(move |limb| Val::from_u32(((word >> (16 * limb)) & 0xffff) as u32))
+                })
+                .collect()
+        }
+
+        fn ood_exposes(proof: &crate::stark::config::SeedChainStarkProof, value: &[Val]) -> bool {
+            let next = proof
+                .opened_values
+                .trace_next
+                .as_ref()
+                .expect("missing next row");
+            [&proof.opened_values.trace_local, next]
+                .into_iter()
+                .any(|row| {
+                    row.windows(value.len()).any(|window| {
+                        window.iter().zip(value).all(|(coordinate, expected)| {
+                            let basis: &[Val] = coordinate.as_basis_coefficients_slice();
+                            basis[0] == *expected
+                                && basis[1..].iter().all(|part| *part == Val::ZERO)
+                        })
+                    })
+                })
+        }
+
+        fn fri_exposes(proof: &crate::stark::config::SeedChainStarkProof, value: &[Val]) -> bool {
+            proof.opening_proof.1.input_openings[1]
+                .opened_values
+                .iter()
+                .flat_map(|query| query.iter())
+                .any(|row| row.windows(value.len()).any(|window| window == value))
+        }
+
+        let fixtures: [Seed; 3] = [
+            [0; 32],
+            [0xff; 32],
+            core::array::from_fn(|i| (i as u8).wrapping_mul(0x9d).wrapping_add(0x3b)),
+        ];
+        for (case, seed) in fixtures.into_iter().enumerate() {
+            let digest = Sha512::digest(seed);
+            let mut expansion = [0_u8; 32];
+            expansion.copy_from_slice(&digest[..32]);
+            let mut scalar = expansion;
+            scalar[0] &= 248;
+            scalar[31] &= 63;
+            scalar[31] |= 64;
+            let private_values = [limbs(&seed), limbs(&expansion), limbs(&scalar)];
+            assert!(private_values.iter().all(|value| value.len() == 16));
+
+            let expected_key: crate::PublicKeyBytes =
+                VerificationKeyBytes::from(&SigningKey::from(seed)).into();
+            let envelope = crate::gen_pokos(&seed, CONTEXT).unwrap();
+            let serialized = crate::serialize_proof(&envelope);
+            let decoded = crate::deserialize_proof(&serialized).unwrap();
+            assert_eq!(
+                crate::verify_pokos(&decoded, &expected_key, &CONTEXT),
+                Ok(())
+            );
+            assert!(!decoded.proof.is_empty());
+            let mut proof = deserialize_seed_chain_proof(&decoded.proof).unwrap();
+
+            // The OOD rows have the AIR width. Plonky3's ZK opening order is
+            // randomization, trace, quotient; hiding PCS adds four columns.
+            let trace_width = build_seed_chain_trace(&seed).trace.width;
+            assert_eq!(trace_width, TRACE_COLS);
+            assert!(trace_width >= 16);
+            assert_eq!(proof.opened_values.trace_local.len(), trace_width);
+            assert_eq!(
+                proof.opened_values.trace_next.as_ref().unwrap().len(),
+                trace_width
+            );
+            assert_eq!(proof.opening_proof.1.input_openings.len(), 3);
+            let trace_batch = &proof.opening_proof.1.input_openings[1];
+            assert_eq!(
+                trace_batch.opened_values.len(),
+                ProofSettings::active().num_queries
+            );
+            for query in &trace_batch.opened_values {
+                assert_eq!(query.len(), 1, "main trace matrix missing");
+                assert_eq!(
+                    query[0].len(),
+                    trace_width + 4,
+                    "unexpected hiding row width"
+                );
+            }
+
+            for (name, value) in ["seed", "expansion", "scalar"]
+                .into_iter()
+                .zip(&private_values)
+            {
+                assert!(
+                    !ood_exposes(&proof, value),
+                    "case {case}: {name} in OOD opening"
+                );
+                assert!(
+                    !fri_exposes(&proof, value),
+                    "case {case}: {name} in FRI opening"
+                );
+            }
+
+            if case == fixtures.len() - 1 {
+                // Test-only mutations show both scanners detect a full private value.
+                let original_ood = proof.opened_values.trace_local.clone();
+                for (coordinate, limb) in proof.opened_values.trace_local[trace_width - 16..]
+                    .iter_mut()
+                    .zip(&private_values[0])
+                {
+                    *coordinate = Challenge::from(*limb);
+                }
+                assert!(
+                    ood_exposes(&proof, &private_values[0]),
+                    "OOD control undetected"
+                );
+                proof.opened_values.trace_local = original_ood;
+
+                let row = &mut proof.opening_proof.1.input_openings[1].opened_values[0][0];
+                row[trace_width - 16..trace_width].copy_from_slice(&private_values[1]);
+                assert!(
+                    fri_exposes(&proof, &private_values[1]),
+                    "FRI control undetected"
+                );
+            }
+        }
+    }
 }
