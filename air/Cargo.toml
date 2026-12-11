@@ -1,0 +1,13 @@
+[package]
+name = "ed25519-pokos-air"
+description = "The no_std AIR of the Ed25519 proof of knowledge of a seed: layout, constraints, public values and proof settings"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+publish = false
+
+[lints]
+workspace = true

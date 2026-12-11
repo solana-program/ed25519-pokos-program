@@ -176,6 +176,7 @@ dependencies = [
 name = "ed25519-pokos"
 version = "0.1.0"
 dependencies = [
+ "ed25519-pokos-air",
  "num-bigint",
  "p3-air",
  "p3-challenger",
@@ -195,6 +196,10 @@ dependencies = [
  "wincode",
  "zeroize",
 ]
+
+[[package]]
+name = "ed25519-pokos-air"
+version = "0.1.0"
 
 [[package]]
 name = "either"

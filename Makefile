@@ -8,7 +8,7 @@ nightly = +${RUST_TOOLCHAIN_NIGHTLY}
 make-path = $1
 
 # The packages of the workspace, for the local CI.
-PACKAGES = interface prover verifier program
+PACKAGES = air interface prover verifier program
 
 .PHONY: ci rust-toolchain-nightly solana-cli-version audit spellcheck format-rust test-prover-default-settings
 
