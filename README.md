@@ -1,16 +1,87 @@
 # ed25519-pokos-program
 
-Post-quantum proof of knowledge of the seed behind an Ed25519 public key (POKOS), and the
-Solana program that will verify it on chain.
+A Solana program that verifies ed25519-pokos proofs on chain: a post-quantum proof of
+knowledge of the seed behind an Ed25519 public key.  The proof is a Plonky3 uni-stark proof
+(hiding FRI, KoalaBear with a degree-4 extension, about 65.6 KB), so the program checks it
+over several transactions and keeps the state between them in the proof buffer account.  The
+layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-proof).
 
 ## Layout
 
 | Crate | Role |
 | --- | --- |
 | `prover/` | The prover and an off-chain verifier of the proof (`ed25519-pokos`).  See its README. |
-| `interface/` | Instructions, account state, errors, and client-side instruction builders of the program. |
-| `program/` | The on-chain processor.  A placeholder. |
-| `verifier/` | The staged `no_std` verifier that the program runs.  A placeholder. |
+| `air/` | The AIR (trace layout, constraints, public values), shared with the prover. |
+| `interface/` | Instructions, account state, errors, and client-side instruction builders. |
+| `verifier/` | The staged verifier: the FRI opening and the AIR check, cut into steps. |
+| `program/` | The on-chain processor, and the Mollusk tests that run it on SBF. |
+
+## Life of a proof
+
+1. `InitializeProofBuffer`, in the same transaction that creates the account, records the
+   statement (public key, commitment, context) and the proof length.
+2. `WriteProof` uploads the proof in chunks of at most `MAX_CHUNK_LEN` (3671) bytes, front to
+   back: a chunk must begin where the written part ends, so a written byte never changes.
+   The proof is in the upload layout (`verifier::proof::to_upload_layout` converts the
+   prover's encoding): the head and the tail first, then the openings.
+3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (25), strictly in order, one per
+   transaction, signed by the buffer's authority.  Each needs a 1.4M compute unit limit and
+   a 256 KB heap.  The first `CLAIMS_STEPS` (17) read the head and the tail alone, so they
+   run in the same transactions that write the openings; the rest need the whole proof.  The
+   last step compares the two sides of the AIR check, writes a `ProofContextState` and marks
+   the buffer `Verified`.  `upload_and_verify` builds all these transactions.
+4. `CloseProofBuffer` and, later, `CloseContextState` return the lamports.
+
+In total that is about 31 transactions: the one that creates the buffer, 29 that upload
+and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
+transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
+
+## How the verification is cut up
+
+`verifier/src/staged.rs` splits the work into units, and `UNITS_PER_STEP` maps units to steps
+so that each step stays under 1.33M compute units, leaving room under the 1.4M limit:
+
+* the transcript replay, 3 units;
+* the periodic columns at the out-of-domain point: weights and sparse columns, then the
+  compact base-point table 2 entries per step, 9 units;
+* the AIR constraints, in 32 sections grouped by `AIR_PLAN` into 6 units, the last one also
+  finishing the comparison;
+* the openings: the queries (2 per step), the three input batches and the two FRI rounds,
+  10 units.
+
+The first three kinds need the head and the tail of the proof only, which is what lets them
+run while the openings are uploaded.
+
+State travels in the scratch area of the buffer (`SCRATCH_LEN`, 96 KB): challenges,
+accumulators, weights, periodic values, challenger snapshots and the opened rows.  A step
+cannot be skipped, because `Verify` must name the buffer's next step.  A step reads only
+bytes that are written, and a written byte never changes, so what a step read is what the
+later steps read; a changed byte of the proof makes some step fail, because the Merkle and
+FRI checks bind it.
+
+Costs that shaped the code, measured on SBF: a plonky3 extension multiplication is about 174
+compute units against 56 for the hand-written `raw::mul`, so the AIR folds over `RawExt`; the
+stack frame is 4 KB, so large arrays live on the heap.
+
+### Retuning
+
+When the compute budget, the proof, or the AIR changes, run the end-to-end test with
+`POKOS_UNLIMITED=1`, which prints the compute units of every step without enforcing the
+limit, then edit `UNITS_PER_STEP`, `AIR_PLAN` and `VERIFY_STEPS` until every step fits.
+Compile-time assertions keep `VERIFY_STEPS`, `UNITS_PER_STEP` and the steps of the verifier
+in agreement.
+
+## Regenerating the data
+
+Two files come from the prover in `prover/`:
+
+* `verifier/data/periodic.bin`, the compact periodic columns:
+  `cargo run --release --example export_periodic -- <path>`;
+* `verifier/tests/data/proof_seed7_ctx3.bin`, a proof of the seed `[7; 32]` with the context
+  `[3; 32]`, made with `gen_pokos` and `serialize_proof`.
+
+The prover depends on the AIR in `air/`, so a change to the constraints is made once, followed
+by regenerating both files.
 
 ## Development
 
@@ -26,7 +97,19 @@ calls the targets of the `Makefile`: `format-check-<package>`, `clippy-<package>
 `build-doc-<package>`, `powerset-<package>`, `build-sbf-<package>`, `test-<package>`,
 `check-no-std-alloc-<package>`, `audit` and `spellcheck`.  A package is named by its
 directory.  The nightly toolchain of the format, lint and doc checks, and the Solana CLI
-version, are set at the top of the `Makefile`.  Tests run with `--release`.  Words the
+version, are set at the top of the `Makefile`.
+
+Code and tests build with Rust 1.98.1 (`rust-toolchain.toml`) and the Agave 4.4.2
+`cargo build-sbf`.  The program tests load `target/deploy/*.so`, so build the program first.
+Tests run with `--release`: the debug build of the verifier is far too slow.  Words the
 spellcheck does not know go to `scripts/pokos.dic`.
 
-The program is not audited.
+## Security notes
+
+* A buffer is bound to its authority: only the authority writes, runs the steps and closes it,
+  so nobody can take over the last step and pick the owner of the context state.
+* The statement is fixed at initialization and the verifier derives the public values from
+  it; the proof cannot choose them.
+* Verification is only as sound as the parameters: 9 queries, 12 bits of proof of work and a
+  blowup of 2^10.  The program does not change them.
+* The program is not audited.
