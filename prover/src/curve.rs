@@ -13,17 +13,7 @@ use zeroize::Zeroizing;
 
 use num_bigint::BigUint;
 
-/// Number of bits in an element of the Ed25519 base field.
-pub(crate) const FIELD_BITS: usize = 255;
-
-/// Number of scalar bits a window consumes.
-pub(crate) const WINDOW_BITS: usize = 4;
-
-/// Number of windows in the 256-bit scalar.
-pub(crate) const WINDOW_COUNT: usize = 256 / WINDOW_BITS;
-
-/// Number of table points per window: one per value of the window's bits.
-pub(crate) const WINDOW_ENTRIES: usize = 1 << WINDOW_BITS;
+pub(crate) use ed25519_pokos_air::{FIELD_BITS, WINDOW_COUNT, WINDOW_ENTRIES};
 
 /// The base field modulus `2²⁵⁵ − 19`.
 pub(crate) fn modulus() -> &'static BigUint {

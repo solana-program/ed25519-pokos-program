@@ -1,5 +1,5 @@
 [workspace]
-members = ["interface", "program", "prover", "verifier"]
+members = ["air", "interface", "program", "prover", "verifier"]
 resolver = "2"
 
 [workspace.package]
@@ -23,6 +23,9 @@ check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_arch, values("bpf")
 [workspace.dependencies]
 # Workspace crates
 solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0", default-features = false }
+
+# The AIR is shared by the prover and the verifier.
+ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 # Prover
 num-bigint = "0.5"
