@@ -3,21 +3,21 @@
 use num_bigint::{BigInt, BigUint};
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_koala_bear::KoalaBear;
-use zeroize::Zeroizing;
 
-use super::scalar_mul::{
-    ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
-    CARRIES, CarryShape, DIGITS_COL, GROUP_BITS, Groups, HOT_BASE, NIBBLE_BASE, NIBBLES,
-    PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN,
-    PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT, PRODUCT_SHAPE, QUOTIENT_GROUP, QUOTIENT_WEIGHT,
-    SCALAR_MUL_ROWS, STEP_ROWS, STEPS_PER_LIMB, VALUE_BITS, X_SHAPE, Y_SHAPE, digits, nibbles_of,
-    product_groups, step_window, value_groups,
-};
-use super::scalar_mul_constraints::PUBLIC_KEY_VALUES;
+use super::scalar_mul_periodic::nibbles_of;
 use super::trace_builder::Row;
 use crate::curve::{
     AffinePoint, FIELD_BITS, WINDOW_COUNT, WINDOW_ENTRIES, base_table, modulus, mul, scalar_windows,
 };
+use ed25519_pokos_air::scalar_mul::{
+    ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
+    CARRIES, CarryShape, DIGITS_COL, GROUP_BITS, Groups, HOT_BASE, NIBBLE_BASE, NIBBLES,
+    PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN,
+    PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT, PRODUCT_SHAPE, QUOTIENT_GROUP, QUOTIENT_WEIGHT,
+    SCALAR_MUL_ROWS, STEP_ROWS, STEPS_PER_LIMB, VALUE_BITS, X_SHAPE, Y_SHAPE, digits,
+    product_groups, step_window, value_groups,
+};
+use ed25519_pokos_air::scalar_mul_constraints::PUBLIC_KEY_VALUES;
 
 /// The registers as they stand on the row being written.
 struct Registers {
@@ -65,10 +65,10 @@ pub(super) fn write_scalar_mul(
 
     for (step, step_rows) in rows.chunks_mut(STEP_ROWS).take(WINDOW_COUNT).enumerate() {
         let window = step_window(step);
-        let raw = Zeroizing::new(windows[window]);
-        let entry = &base_table()[window][*raw];
+        let raw = windows[window];
+        let entry = &base_table()[window][raw];
         let hot: [KoalaBear; WINDOW_ENTRIES] =
-            core::array::from_fn(|i| KoalaBear::from_bool(i == *raw));
+            core::array::from_fn(|i| KoalaBear::from_bool(i == raw));
         let hot = Some(&hot);
 
         let w = mul(&entry.dxy, &t);
@@ -83,7 +83,7 @@ pub(super) fn write_scalar_mul(
         } else {
             registers.digits * KoalaBear::from_usize(WINDOW_ENTRIES)
         };
-        registers.digits = carried + KoalaBear::from_usize(*raw);
+        registers.digits = carried + KoalaBear::from_usize(raw);
         write_check(
             &mut step_rows[PHASE_CHECK_T],
             &registers,
@@ -155,18 +155,6 @@ pub(super) fn write_scalar_mul(
     let mut public = [KoalaBear::ZERO; PUBLIC_KEY_VALUES];
     public[..BUS_LIMBS].copy_from_slice(&registers.bus_y);
     public[BUS_LIMBS] = KoalaBear::from_bool(point.x.bit(0));
-    public
-}
-
-/// The public values that bind `public_key`.
-///
-/// A key whose `y` is not below the field modulus yields values no proof can match.
-pub(crate) fn public_key_values(public_key: &[u8; 32]) -> [KoalaBear; PUBLIC_KEY_VALUES] {
-    let mut y_bytes = *public_key;
-    y_bytes[31] &= 0x7f;
-    let mut public = [KoalaBear::ZERO; PUBLIC_KEY_VALUES];
-    public[..BUS_LIMBS].copy_from_slice(&limbs_of(&BigUint::from_bytes_le(&y_bytes)));
-    public[BUS_LIMBS] = KoalaBear::from_bool(public_key[31] >> 7 == 1);
     public
 }
 

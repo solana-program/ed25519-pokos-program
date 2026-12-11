@@ -200,6 +200,11 @@ dependencies = [
 [[package]]
 name = "ed25519-pokos-air"
 version = "0.1.0"
+dependencies = [
+ "p3-air",
+ "p3-field",
+ "p3-koala-bear",
+]
 
 [[package]]
 name = "either"
