@@ -92,6 +92,22 @@ fn read_header(data: &[u8]) -> Result<&ProofBufferHeader, ProgramError> {
     Ok(header)
 }
 
+/// Checks that `buffer` is a writable buffer of the program and that `authority`, which
+/// signs, is the one it was initialized for.
+fn check_buffer_authority(
+    program_id: &Address,
+    buffer: &AccountView,
+    authority: &AccountView,
+) -> ProgramResult {
+    check_owner(buffer, program_id)?;
+    check_writable(buffer)?;
+    check_signer(authority)?;
+    if read_header(&buffer.try_borrow()?)?.authority != *authority.address() {
+        return Err(ProgramError::IncorrectAuthority);
+    }
+    Ok(())
+}
+
 fn write_header(data: &mut [u8]) -> &mut ProofBufferHeader {
     // The header has alignment 1 and the length was checked by `read_header`.
     bytemuck::from_bytes_mut(&mut data[..ProofBufferHeader::LEN])
@@ -137,15 +153,10 @@ fn write_proof(
     let [buffer, authority, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    check_owner(buffer, program_id)?;
-    check_writable(buffer)?;
-    check_signer(authority)?;
+    check_buffer_authority(program_id, buffer, authority)?;
 
     let mut data = buffer.try_borrow_mut()?;
     let header = read_header(&data)?;
-    if header.authority != *authority.address() {
-        return Err(ProgramError::IncorrectAuthority);
-    }
     // The proof grows while it is verified: the steps that need the head alone run while the
     // rest is uploaded.  Only the end of what is written is open to change.
     if !matches!(
@@ -171,18 +182,13 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
     let [buffer, buffer_authority, rest @ ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    check_owner(buffer, program_id)?;
-    check_writable(buffer)?;
-    check_signer(buffer_authority)?;
+    check_buffer_authority(program_id, buffer, buffer_authority)?;
     if step >= VERIFY_STEPS {
         return Err(custom(ProofError::UnexpectedStep));
     }
 
     let mut data = buffer.try_borrow_mut()?;
     let header = read_header(&data)?;
-    if header.authority != *buffer_authority.address() {
-        return Err(ProgramError::IncorrectAuthority);
-    }
     match header.status() {
         Some(BufferStatus::Uploading) if step == 0 => {}
         Some(BufferStatus::Verifying) => {}
