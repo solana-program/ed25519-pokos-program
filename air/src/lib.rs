@@ -6,4 +6,5 @@
 
 #![no_std]
 
+pub mod settings;
 pub mod sha512;
