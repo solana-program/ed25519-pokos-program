@@ -206,10 +206,7 @@ fn a_proof_verifies_while_it_is_uploaded() {
     let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let (state, state_authority) = (Pubkey::new_unique(), Pubkey::new_unique());
     let mut accounts = vec![
-        (
-            buffer,
-            owned(proof_buffer_len(proof.bytes.len())),
-        ),
+        (buffer, owned(proof_buffer_len(proof.bytes.len()))),
         (authority, Account::default()),
         (state, owned(ProofContextState::LEN)),
         (state_authority, Account::default()),
