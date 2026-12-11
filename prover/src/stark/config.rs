@@ -54,7 +54,7 @@ const MAX_DEFAULT_GRINDING_BITS: usize = 12;
 /// Concrete Plonky3 STARK configuration used by this crate.
 pub(crate) type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
 
-/// A Plonky3 STARK proof under [`SeedChainStarkConfig`].
+/// A serialisable Plonky3 STARK proof under [`SeedChainStarkConfig`].
 pub(crate) type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 
 /// FRI and transcript parameters for the STARK prover and verifier.

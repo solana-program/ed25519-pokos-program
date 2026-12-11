@@ -1,7 +1,7 @@
 //! Decoding of a proof from its wire encoding.
 //!
 //! The wire types mirror the encoder of the prover (`stark/encoding.rs` in the
-//! cryptography repository) field by field.  A field element is its canonical `u32`, a
+//! prover crate) field by field.  A field element is its canonical `u32`, a
 //! digest is 32 bytes, and every vector has a `u64` little-endian length.
 //!
 //! The prover writes the head, the openings and then the tail.  This crate reads another

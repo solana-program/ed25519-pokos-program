@@ -750,6 +750,7 @@ dependencies = [
 name = "ed25519-pokos"
 version = "0.1.0"
 dependencies = [
+ "ed25519-pokos-air",
  "num-bigint 0.5.1",
  "p3-air",
  "p3-challenger",

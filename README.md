@@ -73,16 +73,15 @@ in agreement.
 
 ## Regenerating the data
 
-Two files come from the prover in the `cryptography` repository (`experimental/ed25519-pokos`):
+Two files come from the prover in `prover/`:
 
 * `verifier/data/periodic.bin`, the compact periodic columns:
   `cargo run --release --example export_periodic -- <path>`;
 * `verifier/tests/data/proof_seed7_ctx3.bin`, a proof of the seed `[7; 32]` with the context
   `[3; 32]`, made with `gen_pokos` and `serialize_proof`.
 
-The AIR in `air/` was copied from that repository (commit `6b9e527`, branch
-`pokos-onchain-air`).  Until the prover depends on this copy, a change to the constraints must
-be made in both places, followed by regenerating both files.
+The prover depends on the AIR in `air/`, so a change to the constraints is made once, followed
+by regenerating both files.
 
 ## Development
 
