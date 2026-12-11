@@ -12,8 +12,8 @@ use super::columns::{
 };
 use crate::segments::BLOCK_WORDS;
 use crate::stark::sha512::BlockTrace;
-use crate::stark::sha512::constants::{INITIAL_STATE, K};
-use crate::stark::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use ed25519_pokos_air::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
 
 /// One trace row.
 pub(super) type Row = [KoalaBear; AIR_WIDTH];

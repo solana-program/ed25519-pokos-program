@@ -70,10 +70,10 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use super::sha512::constants::{INITIAL_STATE, K};
-use super::sha512::ops::{ch, maj};
 use columns::*;
 use constraints::*;
+use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use ed25519_pokos_air::sha512::ops::{ch, maj};
 use scalar_mul::PERIODIC_WIDTH;
 use scalar_mul_constraints::{PUBLIC_KEY_VALUES, eval_scalar_mul};
 use trace_builder::*;

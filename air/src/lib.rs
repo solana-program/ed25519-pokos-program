@@ -5,3 +5,5 @@
 //! verifier share.
 
 #![no_std]
+
+pub mod sha512;
