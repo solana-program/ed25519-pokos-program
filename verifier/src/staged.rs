@@ -7,7 +7,7 @@
 //! |------|--------------|
 //! | first `3` | check the shape of the proof and replay the Fiat-Shamir transcript, which saves its challenges |
 //! | next `1 + 8` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
-//! | next `6` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
+//! | next `3` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
 //! | next `QUERY_STEPS` | for two queries each: reduce the opened rows, fold, and compare with the final polynomial |
 //! | next `3` | verify the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
@@ -73,7 +73,7 @@ pub const PERIODIC_STEPS: usize = 1 + periodic::table_entries() / TABLE_ENTRIES_
 /// A section is cheap or costly, and a step has the budget of a transaction, so the cheap
 /// sections share a step and the costly ones have a step to themselves.  The groups follow
 /// the measured cost of each section; the tests run every step under the limit.
-const AIR_PLAN: [(usize, usize); 6] = [(0, 12), (12, 16), (16, 19), (19, 22), (22, 28), (28, 32)];
+const AIR_PLAN: [(usize, usize); 3] = [(0, 12), (12, 15), (15, 20)];
 const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_SECTIONS);
 
 /// The steps of the AIR constraints: one for each group of sections.  The last also compares
@@ -93,11 +93,11 @@ const OPENING_FIRST: usize = AIR_FIRST + AIR_STEPS;
 /// and work cost, so the cheap neighbours share a step and the others have one to
 /// themselves.  No step mixes units that read the claims alone with units that read the
 /// openings.  The tests run every step under the limit.
-const UNITS_PER_STEP: [usize; 25] = [
+const UNITS_PER_STEP: [usize; 22] = [
     // The transcript, then the weights of the periodic columns together with the last of it.
     1, 1, 2, //
     1, 1, 1, 1, 1, 1, 1, 1, // the points of the table
-    1, 1, 1, 1, 1, 1, // the AIR constraints
+    1, 1, 1, // the AIR constraints
     // The openings: the queries, the Merkle checks of the input commitments and of the rounds.
     1, 1, 1, 1, 2, 1, 2, 1,
 ];

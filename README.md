@@ -24,15 +24,15 @@ layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-p
    back: a chunk must begin where the written part ends, so a written byte never changes.
    The proof is in the upload layout (`verifier::proof::to_upload_layout` converts the
    prover's encoding): the head and the tail first, then the openings.
-3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (25), strictly in order, one per
+3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (22), strictly in order, one per
    transaction, signed by the buffer's authority.  Each needs a 1.4M compute unit limit and
-   a 256 KB heap.  The first `CLAIMS_STEPS` (17) read the head and the tail alone, so they
+   a 256 KB heap.  The first `CLAIMS_STEPS` (14) read the head and the tail alone, so they
    run in the same transactions that write the openings; the rest need the whole proof.  The
    last step compares the two sides of the AIR check, writes a `ProofContextState` and marks
    the buffer `Verified`.  `upload_and_verify` builds all these transactions.
 4. `CloseProofBuffer` and, later, `CloseContextState` return the lamports.
 
-In total that is about 31 transactions: the one that creates the buffer, 29 that upload
+In total that is about 28 transactions: the one that creates the buffer, 26 that upload
 and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
 transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
 
@@ -44,7 +44,7 @@ so that each step stays under 1.33M compute units, leaving room under the 1.4M l
 * the transcript replay, 3 units;
 * the periodic columns at the out-of-domain point: weights and sparse columns, then the
   compact base-point table 2 entries per step, 9 units;
-* the AIR constraints, in 32 sections grouped by `AIR_PLAN` into 6 units, the last one also
+* the AIR constraints, in 20 sections grouped by `AIR_PLAN` into 3 units, the last one also
   finishing the comparison;
 * the openings: the queries (2 per step), the three input batches and the two FRI rounds,
   10 units.
