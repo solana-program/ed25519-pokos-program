@@ -8,7 +8,7 @@ on:
 
 env:
   SBPF_PROGRAM_PACKAGES: "['program']"
-  RUST_PACKAGES: "['air', 'interface', 'verifier', 'program']"
+  RUST_PACKAGES: "['air', 'interface', 'prover', 'verifier', 'program']"
   NO_STD_ALLOC_PACKAGES: "['interface']"
 
 jobs:
@@ -47,3 +47,19 @@ jobs:
       no-std-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}
       no-std-alloc-packages: ${{ needs.set_env.outputs.NO_STD_ALLOC_PACKAGES }}
       generate-clients: false
+
+  prover-default-settings:
+    name: Test the prover under the default proof settings
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test
+        run: make test-prover-default-settings

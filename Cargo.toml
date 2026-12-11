@@ -1,5 +1,5 @@
 [workspace]
-members = ["air", "interface", "program", "verifier"]
+members = ["air", "interface", "program", "prover", "verifier"]
 resolver = "2"
 
 [workspace.package]
@@ -27,6 +27,13 @@ solana-ed25519-pokos-verifier = { path = "verifier", version = "0.1.0" }
 
 # The AIR is shared with the prover, which lives in the cryptography repository for now.
 ed25519-pokos-air = { path = "air", version = "0.1.0" }
+
+# Prover
+num-bigint = "0.5"
+rand = "0.10.2"
+sha2 = { version = "0.11.0", default-features = false }
+solana-ed25519 = "0.3.0"
+zeroize = { version = "1", default-features = false }
 
 wincode = { version = "0.6.3", default-features = false, features = ["alloc", "derive"] }
 

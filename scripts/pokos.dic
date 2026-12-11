@@ -1,4 +1,4 @@
-59
+65
 0–3
 2^31
 2^62
@@ -58,3 +58,9 @@ XORs
 —
 ≤
 ⊕
+DFT
+EPKOS001
+Log2
+log2
+Plonky3's
+decompositions

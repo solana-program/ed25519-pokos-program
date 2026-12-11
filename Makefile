@@ -8,9 +8,9 @@ nightly = +${RUST_TOOLCHAIN_NIGHTLY}
 make-path = $1
 
 # The packages of the workspace, for the local CI.
-PACKAGES = air interface verifier program
+PACKAGES = air interface prover verifier program
 
-.PHONY: ci rust-toolchain-nightly solana-cli-version audit spellcheck format-rust
+.PHONY: ci rust-toolchain-nightly solana-cli-version audit spellcheck format-rust test-prover-default-settings
 
 rust-toolchain-nightly:
 	@echo ${RUST_TOOLCHAIN_NIGHTLY}
@@ -60,6 +60,11 @@ build-sbf-%:
 # the SBF build from target/deploy.
 test-%:
 	SBF_OUT_DIR=$(PWD)/target/deploy cargo test --release --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
+
+# The unit tests of the prover run under a cheap FRI profile; this one proves and verifies under
+# the real defaults, which needs about 6 GB.
+test-prover-default-settings:
+	cargo test --release --manifest-path prover/Cargo.toml --lib -- --ignored default_settings_round_trip $(ARGS)
 
 format-rust:
 	cargo $(nightly) fmt --all $(ARGS)

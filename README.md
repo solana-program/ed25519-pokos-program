@@ -10,6 +10,7 @@ layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-p
 
 | Crate | Role |
 | --- | --- |
+| `prover/` | The prover and an off-chain verifier of the proof (`ed25519-pokos`).  See its README. |
 | `air/` | The AIR (trace layout, constraints, public values), shared with the prover. |
 | `interface/` | Instructions, account state, errors, and client-side instruction builders. |
 | `verifier/` | The staged verifier: the FRI opening and the AIR check, cut into steps. |
@@ -87,6 +88,7 @@ be made in both places, followed by regenerating both files.
 
 ```
 make ci        # format, lint, docs, feature powerset, SBF build and tests of every package
+make test-prover-default-settings   # the prover under the real proof settings, about 6 GB
 make audit
 make spellcheck
 ```

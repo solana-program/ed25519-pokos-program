@@ -19,7 +19,7 @@
 //! This crate holds the instruction types, the account layouts and the statement.  The
 //! processor is in the program crate, and the verifier it runs in the verifier crate.
 //!
-//! [`ed25519-pokos`]: https://github.com/anza-xyz/cryptography/tree/main/experimental/ed25519-pokos
+//! [`ed25519-pokos`]: https://github.com/anza-xyz/ed25519-pokos-program/tree/main/prover
 //! [`ZK ElGamal proof`]: https://github.com/solana-program/zk-elgamal-proof
 
 extern crate alloc;
