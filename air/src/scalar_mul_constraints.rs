@@ -47,54 +47,50 @@ enum Term {
 type NextAccumulator = (usize, usize, &'static [(i32, Term)]);
 
 /// The next-accumulator constraints, in the order they are folded.
+///
+/// The entries that need the same product are next to one another, so that one piece
+/// computes the product once for all of them: the product of the row's value and a table
+/// slot costs far more than the rest of an entry.
 const NEXT_ACCUMULATORS: [NextAccumulator; 13] = [
-    // t = x·y closes; w = D·t opens.
+    // The entries without a product.
+    // t = x·y closes; w = D·t closes.
     (PHASE_T, 0, &[(1, Term::Acc(0)), (-1, Term::Value)]),
-    (PHASE_T, 1, &[(1, Term::ByP)]),
     (PHASE_CHECK_T, 1, &[(1, Term::Acc(1))]),
     (PHASE_W, 1, &[(1, Term::Acc(1)), (-1, Term::Value)]),
-    // Both right-hand sides: −(x·Y + y·X) and −(x·X + y·Y).
+    (PHASE_X_OUT, 1, &[(1, Term::Acc(1))]),
+    (PHASE_CHECK_X, 1, &[(1, Term::Acc(1))]),
+    // The entries by the first table slot: w = D·t opens, and x·Y and y·X.
+    (PHASE_T, 1, &[(1, Term::ByP)]),
     (PHASE_X_IN, 0, &[(-1, Term::ByP)]),
-    (PHASE_X_IN, 1, &[(-1, Term::ByQ)]),
     (PHASE_Y_IN, 0, &[(1, Term::Acc(0)), (-1, Term::ByP)]),
+    // The entries by the second table slot: x·X and y·Y.
+    (PHASE_X_IN, 1, &[(-1, Term::ByQ)]),
     (PHASE_Y_IN, 1, &[(1, Term::Acc(1)), (-1, Term::ByQ)]),
-    // x' + x'·w and y' − y'·w join them.
+    // The entries by the nibbles: x' + x'·w and y' − y'·w close the right-hand sides, and
+    // t' = x'·y' opens.
     (
         PHASE_X_OUT,
         0,
         &[(1, Term::Acc(0)), (1, Term::Value), (1, Term::ByNibbles)],
     ),
-    (PHASE_X_OUT, 1, &[(1, Term::Acc(1))]),
-    (PHASE_CHECK_X, 1, &[(1, Term::Acc(1))]),
     (
         PHASE_Y_OUT,
         1,
         &[(1, Term::Acc(1)), (1, Term::Value), (-1, Term::ByNibbles)],
     ),
-    // t' = x'·y' opens.
     (PHASE_XY, 0, &[(1, Term::ByNibbles)]),
 ];
 
 /// How the entries of [`NEXT_ACCUMULATORS`] are cut into pieces, in order: the first entry,
 /// the number of entries, and whether the piece is cut by groups.
 ///
-/// An entry with a product is the costly one, so it is cut into [`GROUP_CHUNKS`] pieces of
-/// groups, and the entries between them are cheap and each run stays whole.  Cutting by
-/// groups keeps the order the constraints are folded in: an entry's groups follow one
-/// another.
-const PIECE_PLAN: [(usize, usize, bool); 11] = [
-    (0, 1, false),
-    (1, 1, true),
-    (2, 2, false),
-    (4, 1, true),
-    (5, 1, true),
-    (6, 1, true),
-    (7, 1, true),
-    (8, 1, true),
-    (9, 2, false),
-    (11, 1, true),
-    (12, 1, true),
-];
+/// The entries without a product stay whole in one piece.  Each product is shared by the
+/// entries of its piece, so the piece computes it once, and is cut into [`GROUP_CHUNKS`]
+/// pieces of groups: the cut keeps the order the constraints are folded in, as an entry's
+/// groups follow one another.  Every chunk of a product piece computes the selected table
+/// constants again, so fewer chunks cost less, and more chunks take less memory.
+const PIECE_PLAN: [(usize, usize, bool); 4] =
+    [(0, 5, false), (5, 3, true), (8, 2, true), (10, 3, true)];
 
 /// The groups of one chunk of a product entry.
 const GROUP_CHUNK: usize = ACC_GROUPS.div_ceil(GROUP_CHUNKS);

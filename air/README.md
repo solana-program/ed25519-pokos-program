@@ -36,7 +36,7 @@ state and the public key are public values.
 | `TRACE_ROWS` | 1024 | Power-of-two height |
 | `PERIODIC_COLS` | 2098 | Public columns, never committed |
 | `PUBLIC_VALUE_COUNT` | 42 | 32 commit-state limbs, 9 public-key limbs, 1 parity bit |
-| `EVAL_SECTIONS` | 32 | Groups of constraints, see [Constraint sections](#constraint-sections) |
+| `EVAL_SECTIONS` | 20 | Groups of constraints, see [Constraint sections](#constraint-sections) |
 
 ## Rows
 
@@ -257,7 +257,7 @@ standard initial state word by word modulo 2⁶⁴ (`public_values_from_statemen
 
 ## Constraint sections
 
-`eval` adds the constraints in `EVAL_SECTIONS` (32) sections, in order.  A section reads only
+`eval` adds the constraints in `EVAL_SECTIONS` (20) sections, in order.  A section reads only
 the cells and selectors it needs, so a verifier can run the sections in separate steps, and
 running them one after another adds exactly the constraints of `eval`, in the same order.
 
@@ -272,16 +272,18 @@ running them one after another adds exactly the constraints of `eval`, in the sa
 | 6 | `eval_schedule` | past the block words, the next `W` is the last pipeline stage modulo 2⁶⁴ |
 | 7 | `eval_schedule_carries` | the schedule carries are zero on other SHA-512 rows |
 | 8 | `eval_payload` | the payload keeps its value, and is reloaded with the scalar after segment 1 |
-| 9 – 27 | `eval_accumulators` | the next-accumulator constraints, in 19 pieces (below) |
-| 28 | `eval_carry_chains` | each identity is a multiple of `q` on its check row |
-| 29 | `eval_registers` | the nibble register and the two buses |
-| 30 | `eval_table_selection` | the one-hot register and the digit register |
-| 31 | `eval_first_and_final_rows` | the first row, the canonical form of the final rows, the public key |
+| 9 – 15 | `eval_accumulators` | the next-accumulator constraints, in 7 pieces (below) |
+| 16 | `eval_carry_chains` | each identity is a multiple of `q` on its check row |
+| 17 | `eval_registers` | the nibble register and the two buses |
+| 18 | `eval_table_selection` | the one-hot register and the digit register |
+| 19 | `eval_first_and_final_rows` | the first row, the canonical form of the final rows, the public key |
 
 The 13 next-accumulator constraints give an accumulator its value on the row after a phase.
-Those with a product are the costly ones, so each of the 8 of them is cut into two pieces by
-groups, and the 5 cheap ones are joined into 3 pieces: `3 + 8 · 2 = 19`.  `PIECE_PLAN` in
-`src/scalar_mul_constraints.rs` has the cut.
+Those with a product are the costly ones.  The ones that share a product are joined into a
+piece that computes it once: the 3 by the first table slot, the 2 by the second, and the 3 by
+the nibbles.  Each of these 3 pieces is cut into two by groups, and the 5 without a product
+make one piece: `1 + 3 · 2 = 7`.  `NEXT_ACCUMULATORS` and `PIECE_PLAN` in
+`src/scalar_mul_constraints.rs` have the order and the cut.
 
 | Phase | Accumulator | Next value |
 |---|---|---|
