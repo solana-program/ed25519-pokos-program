@@ -25,7 +25,7 @@ check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_arch, values("bpf")
 solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0", default-features = false }
 solana-ed25519-pokos-verifier = { path = "verifier", version = "0.1.0" }
 
-# The AIR is shared with the prover, which lives in the cryptography repository for now.
+# The AIR is shared by the prover and the verifier.
 ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 # Prover
