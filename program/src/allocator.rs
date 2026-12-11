@@ -2,7 +2,7 @@
 //!
 //! The standard bump allocator never frees.  The verifier decodes a proof of tens of
 //! kilobytes into nested vectors, drops its intermediate forms and works on a heap of at
-//! most 256 KiB, so memory has to be reused, and adjacent free blocks have to merge, or the
+//! most 256 KB, so memory has to be reused, and adjacent free blocks have to merge, or the
 //! heap fragments before the verification ends.  This is the first-fit allocator of
 //! `linked_list_allocator`, which does both.
 //!
