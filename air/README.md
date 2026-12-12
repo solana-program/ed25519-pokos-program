@@ -34,9 +34,9 @@ state and the public key are public values.
 |---|---|---|
 | `TRACE_COLS` (`AIR_WIDTH`) | 457 | Committed columns |
 | `TRACE_ROWS` | 1024 | Power-of-two height |
-| `PERIODIC_COLS` | 2098 | Public columns, never committed |
+| `PERIODIC_COLS` | 1076 | Public columns, never committed |
 | `PUBLIC_VALUE_COUNT` | 42 | 32 commit-state limbs, 9 public-key limbs, 1 parity bit |
-| `EVAL_SECTIONS` | 20 | Groups of constraints, see [Constraint sections](#constraint-sections) |
+| `EVAL_SECTIONS` | 24 | Groups of constraints, see [Constraint sections](#constraint-sections) |
 
 ## Rows
 
@@ -125,16 +125,24 @@ The prover and the verifier each compute them; they cost nothing in the proof.
 | 32 | `PERIODIC_FINAL_Y` | the final y row |
 | 33 | `PERIODIC_LIMB_START` | the first phase-T row of a step that starts a scalar limb |
 | 34 – 49 | `PERIODIC_LIMB_CHECK_BASE` + `i` | the phase-CHECK_T row of the step that completes scalar limb `i` |
-| 50 – 1073 | `PERIODIC_TABLE_P_BASE` | table slot P: 16 entries × 64 nibbles |
-| 1074 – 2097 | `PERIODIC_TABLE_Q_BASE` | table slot Q: 16 entries × 64 nibbles |
+| 50 | `PERIODIC_DIGIT_WEIGHT` | on a phase-T row, the weight of the step's raw nibble in its scalar limb |
+| 51 | `PERIODIC_LAST_STEP` | the phase-T row of the last step |
+| 52 – 563 | `PERIODIC_TABLE_P_BASE` | table slot P: 8 entries × 64 nibbles |
+| 564 – 1075 | `PERIODIC_TABLE_Q_BASE` | table slot Q: 8 entries × 64 nibbles |
 
 Table slot P holds `D = d·X·Y` on phase T, `Y` on phase X_IN and `X` on phase Y_IN of the
-table point of the row's step.  Slot Q holds `X` on phase X_IN and `Y` on phase Y_IN.  The
-step selects its entry with the one-hot register below.
+table point of the row's step.  Slot Q holds `X` on phase X_IN and `Y` on phase Y_IN.  An
+entry is the multiple `1` to `8` of the step's window base; the neutral element, magnitude
+`0`, has no columns, because its constants are `0` and `1` and the constraints write them
+down themselves.  `X` and `D` hold the balanced digits of the constant, in `[−7, 8]`, so that
+the sign of the window digit can negate them; the on-chain data stores them plus 7, as
+nibbles.  The step selects its entry with the one-hot registers below.
 
 ## Scalar multiplication
 
-The scalar is read four bits at a time, 64 windows, most significant first.  Each step adds
+The scalar is recoded into 64 signed windows `d` in `[−8, 8]`, one per four bits, least
+significant first, so that the table holds the multiples `1` to `8` of each window's base and
+the sign of the digit negates the point.  Each step adds
 one point `(X, Y)` of a public table to an affine accumulator `(x, y)` with the complete
 twisted Edwards law.  With `D = d·X·Y` and `t = x·y`, one step proves four identities modulo
 `q = 2²⁵⁵ − 19`:
@@ -165,6 +173,30 @@ A step takes 11 rows, one per phase:
 The last step has no `PHASE_XY` row.  Two final rows take its place (rows 865 and 866): they
 show that `x` and `y` are reduced modulo `q` and bind them to the public key.
 
+### Signed windows
+
+The clamped scalar's window `u_i` in `[0, 15]` is recoded as `u_i = d_i + 16·c_out_i − c_in_i`,
+with the carry in of a window the carry out of the one below it.  Then `Σ u_i·16^i =
+Σ d_i·16^i`, whatever the carries are, since the sum telescopes: the carry in of the lowest
+window is 0 and the carry out of the highest is 0.  The carries are bits, and the carry out
+is fixed by the digit and the carry in: it is set exactly when `d` is negative, or zero below
+a carry.  That keeps every `u_i` in `[0, 15]`, as a nibble, which matters: the limb check
+below weighs the windows of a limb otherwise than the scalar does, so a window that left its
+range could move value from one byte of a limb to the other.  The unit test
+`the_windows_leave_no_slack_in_the_scalar` checks that the windows leave one scalar for a
+digest, and that they would leave many without the rule.
+
+The negation of the point is the negation of `X` and `D`; `Y` stays.  A constant that the sign
+negates is selected with the positive one-hot bits minus the negative ones, and `Y` with their
+sum, so that the sign needs no column that multiplies the constants, which would raise the
+degree of the constraints above 4.  The balanced digits of `X` and `D` keep the coefficient
+of a negated product in `[−8, 8]` per digit.
+
+Clamping changes the first and the last window only: the first keeps bit 3 of its raw nibble,
+and the last keeps bits 0 and 1, sets bit 2 and clears bit 3.  Their raw nibble is therefore
+not a function of the digit; four junk bits on the `PHASE_T` row hold it, and the constraints
+tie the part clamping keeps to the digit.
+
 ### Row layout
 
 A value row holds its 255-bit value in columns 0 – 254, least significant first.  A check row
@@ -176,7 +208,10 @@ field of bits that stores the value plus an offset.
 | 0 – 254 | `VALUE_BITS` | the value of a value row |
 | 255 – 263 | `CANONICAL_CARRY_BASE` | the 9 carry bits of `value + 19` on a final row |
 | 0 – `shape.bits()` − 1 | `CarryShape` | on a check row: 18 carries, then the quotient |
-| 304 – 319 | `HOT_BASE` | one-hot bits that select the step's table point, on phases T to X_IN |
+| 255 – 258 | `JUNK_BASE` | on the `PHASE_T` row of the first and the last step, the raw nibble before clamping |
+| 285 – 293 | `HOT_BASE` | one-hot bits that select the magnitude of a positive digit, on phases T to X_IN |
+| 294 – 302 | `HOT_NEG_BASE` | the same for a negative digit |
+| 304 – 305 | `CARRY_IN_COL`, `CARRY_OUT_COL` | the carries of the recoding, kept for the whole step |
 | 320 – 383 | `NIBBLE_BASE` | the nibble register: 64 four-bit digits of `w`, then of `y'` |
 | 384 – 402 | `ACC_BASE[0]` | accumulator 0: 19 groups, for `t = x·y` and the identity for `x'` |
 | 403 – 421 | `ACC_BASE[1]` | accumulator 1: 19 groups, for `w = D·t` and the identity for `y'` |
@@ -192,7 +227,9 @@ collected in an accumulator of `ACC_GROUPS` (19) registers, one per `GROUP_BITS`
 the bit at position `j` goes to group `j / 14` with weight `2^(j mod 14)`, and a position past
 bit 254 folds back to the bottom with weight 19, since `2²⁵⁵ ≡ 19`.  A product of two values
 takes one as bits and the other as 64 four-bit digits, which keeps every coefficient small
-enough for a group to fit a field element.
+enough for a group to fit a field element.  The digits of a table constant that the sign
+negates are balanced, in `[−7, 8]`, so the coefficients of its product range over `[−8·19·64,
+8·19·64]`.
 
 The check row holds the quotient and the carry out of every group but the last, and requires
 each group, plus the carry in, to equal its carry out times 2¹⁴.  Subtracting `quotient · q`
@@ -201,9 +238,9 @@ adds `19 · quotient` to group 0 and takes `quotient · 2^(255 mod 14)` away at 
 
 | Shape | Used for | Field width | Offset |
 |---|---|---|---|
-| `PRODUCT_SHAPE` | `t = x·y`, `w = D·t` | 15 bits | 512 |
-| `X_SHAPE` | `x' + x'·w − x·Y − y·X` | 16 bits | 36 992 |
-| `Y_SHAPE` | `y' − y'·w − y·Y − x·X` | 16 bits | 55 232 |
+| `PRODUCT_SHAPE` | `t = x·y`, `w = ±D·t` | 15 bits | 10 241 |
+| `X_SHAPE` | `x' + x'·w − x·Y ∓ y·X` | 16 bits | 28 480 |
+| `Y_SHAPE` | `y' − y'·w − y·Y ∓ x·X` | 16 bits | 46 720 |
 
 The offsets and widths make both sides of every carry equation differ by less than the field
 modulus, so an equation that holds in the field holds over the integers.  A unit test checks
@@ -222,15 +259,18 @@ row to row:
   loads on `PHASE_X_OUT`, the `y` bus on `PHASE_Y_OUT`, both keep their value otherwise, and
   the later rows that hold the coordinate as bits (`PHASE_X_IN` and `PHASE_XY` for `x`,
   `PHASE_Y_IN` for `y`) must agree with them;
-* the **one-hot register** selects the table point of a step at `PHASE_T`, and keeps it
-  through `PHASE_X_IN`;
-* the **digit register** assembles the selected entries of consecutive steps into one scalar
-  limb, `digit' = 16 · digit + entry`, restarting on a step that starts a limb, and on the
+* the **one-hot registers** select the magnitude and the sign of a step's digit at `PHASE_T`:
+  exactly one of the 18 bits is set, and it is kept through `PHASE_X_IN`;
+* the **carries** of the recoding, kept for the whole step, with the carry out of a step the
+  carry in of the next;
+* the **digit register** assembles the raw nibbles of the steps of a limb, each by its weight,
+  `digit' = digit + weight · nibble`, restarting on a step that starts a limb, and on the
   `PHASE_CHECK_T` row of the step that completes limb `i` it must equal payload limb `i`.
 
 The scalar sits in the payload register as sixteen 16-bit limbs of the digest as big-endian
-words, while the scalar reads the same bytes little-endian.  `step_window` in
-`src/scalar_mul.rs` maps a step to its window; four consecutive steps consume one limb.
+words, while the scalar reads the same bytes little-endian.  `step_limb` and
+`digit_weight` in `src/scalar_mul.rs` give the limb a step contributes to and the weight of its
+nibble in it; four consecutive steps consume one limb.
 
 ### First row, final rows and the public key
 
@@ -257,7 +297,7 @@ standard initial state word by word modulo 2⁶⁴ (`public_values_from_statemen
 
 ## Constraint sections
 
-`eval` adds the constraints in `EVAL_SECTIONS` (20) sections, in order.  A section reads only
+`eval` adds the constraints in `EVAL_SECTIONS` (24) sections, in order.  A section reads only
 the cells and selectors it needs, so a verifier can run the sections in separate steps, and
 running them one after another adds exactly the constraints of `eval`, in the same order.
 
@@ -272,27 +312,28 @@ running them one after another adds exactly the constraints of `eval`, in the sa
 | 6 | `eval_schedule` | past the block words, the next `W` is the last pipeline stage modulo 2⁶⁴ |
 | 7 | `eval_schedule_carries` | the schedule carries are zero on other SHA-512 rows |
 | 8 | `eval_payload` | the payload keeps its value, and is reloaded with the scalar after segment 1 |
-| 9 – 15 | `eval_accumulators` | the next-accumulator constraints, in 7 pieces (below) |
-| 16 | `eval_carry_chains` | each identity is a multiple of `q` on its check row |
-| 17 | `eval_registers` | the nibble register and the two buses |
-| 18 | `eval_table_selection` | the one-hot register and the digit register |
-| 19 | `eval_first_and_final_rows` | the first row, the canonical form of the final rows, the public key |
+| 9 – 19 | `eval_accumulators` | the next-accumulator constraints, in 11 pieces (below) |
+| 20 | `eval_carry_chains` | each identity is a multiple of `q` on its check row |
+| 21 | `eval_registers` | the nibble register and the two buses |
+| 22 | `eval_table_selection` | the one-hot registers, the carries and the digit register |
+| 23 | `eval_first_and_final_rows` | the first row, the canonical form of the final rows, the public key |
 
 The 13 next-accumulator constraints give an accumulator its value on the row after a phase.
 Those with a product are the costly ones.  The ones that share a product are joined into a
-piece that computes it once: the 3 by the first table slot, the 2 by the second, and the 3 by
-the nibbles.  Each of these 3 pieces is cut into two by groups, and the 5 without a product
-make one piece: `1 + 3 · 2 = 7`.  `NEXT_ACCUMULATORS` and `PIECE_PLAN` in
+piece that computes it once: the 2 by the first table slot as the sign negates it, the 1 by
+the same slot as it leaves it, the 1 by the second slot negated, the 1 by the second slot
+unnegated, and the 3 by the nibbles.  Each of these 5 pieces is cut into two by groups, and
+the 5 without a product make one piece: `1 + 5 · 2 = 11`.  `NEXT_ACCUMULATORS` and `PIECE_PLAN` in
 `src/scalar_mul_constraints.rs` have the order and the cut.
 
 | Phase | Accumulator | Next value |
 |---|---|---|
 | `PHASE_T` | 0 | `acc0 − t` |
-| `PHASE_T` | 1 | `t · D` (by slot P) |
+| `PHASE_T` | 1 | `±t · D` (by slot P, signed) |
 | `PHASE_CHECK_T` | 1 | `acc1` |
 | `PHASE_W` | 1 | `acc1 − w` |
-| `PHASE_X_IN` | 0, 1 | `−x·Y`, `−x·X` (slots P and Q) |
-| `PHASE_Y_IN` | 0, 1 | `acc0 − y·X`, `acc1 − y·Y` |
+| `PHASE_X_IN` | 0, 1 | `−x·Y`, `∓x·X` (slots P and Q) |
+| `PHASE_Y_IN` | 0, 1 | `acc0 ∓ y·X`, `acc1 − y·Y` |
 | `PHASE_X_OUT` | 0 | `acc0 + x' + x'·w` (by the nibbles of `w`) |
 | `PHASE_X_OUT` | 1 | `acc1` |
 | `PHASE_CHECK_X` | 1 | `acc1` |

@@ -7,17 +7,17 @@ use p3_air::{AirBuilder, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use crate::WINDOW_ENTRIES;
 use crate::columns::PAYLOAD_BASE;
 use crate::scalar_mul::{
     ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
-    CARRIES, CarryShape, DIGITS_COL, GROUP_BITS, Groups, HOT_BASE, NIBBLE_BASE, NIBBLES,
-    PERIODIC_FINAL_X, PERIODIC_FINAL_Y, PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START,
-    PERIODIC_PHASE_BASE, PERIODIC_START, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE,
-    PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN,
-    PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT, PRODUCT_SHAPE, QUOTIENT_GROUP, QUOTIENT_WEIGHT,
-    SCALAR_LIMBS, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE, digits, pack, product_groups_in,
-    table_col, value_groups_in,
+    CARRIES, CARRY_IN_COL, CARRY_OUT_COL, CarryShape, DIGIT_MAGNITUDES, DIGITS_COL, GROUP_BITS,
+    Groups, HOT_BASE, HOT_NEG_BASE, JUNK_BASE, JUNK_BITS, NIBBLE_BASE, NIBBLES,
+    PERIODIC_DIGIT_WEIGHT, PERIODIC_FINAL_X, PERIODIC_FINAL_Y, PERIODIC_LAST_STEP,
+    PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START, PERIODIC_PHASE_BASE, PERIODIC_START,
+    PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X,
+    PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN, PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT,
+    PRODUCT_SHAPE, QUOTIENT_GROUP, QUOTIENT_WEIGHT, SCALAR_LIMBS, STEP_ROWS, VALUE_BITS, X_SHAPE,
+    Y_SHAPE, digits, pack, product_groups_in, table_col, value_groups_in,
 };
 
 /// Number of public values that bind the public key: the limbs of `y`, then the parity of `x`.
@@ -38,8 +38,12 @@ enum Term {
     ByNibbles,
     /// The product of the row's value and the selected constant of the first table slot.
     ByP,
+    /// [`Term::ByP`] for a constant that the sign of the digit negates.
+    ByPSigned,
     /// The product of the row's value and the selected constant of the second table slot.
     ByQ,
+    /// [`Term::ByQ`] for a constant that the sign of the digit negates.
+    ByQSigned,
 }
 
 /// A constraint that gives an accumulator its value on the row after a phase: `(phase, slot,
@@ -59,12 +63,14 @@ const NEXT_ACCUMULATORS: [NextAccumulator; 13] = [
     (PHASE_W, 1, &[(1, Term::Acc(1)), (-1, Term::Value)]),
     (PHASE_X_OUT, 1, &[(1, Term::Acc(1))]),
     (PHASE_CHECK_X, 1, &[(1, Term::Acc(1))]),
-    // The entries by the first table slot: w = D·t opens, and x·Y and y·X.
-    (PHASE_T, 1, &[(1, Term::ByP)]),
+    // The entries by the first table slot, as the sign of the digit negates it: w = D·t
+    // opens, and the `X` of y·X.
+    (PHASE_T, 1, &[(1, Term::ByPSigned)]),
+    (PHASE_Y_IN, 0, &[(1, Term::Acc(0)), (-1, Term::ByPSigned)]),
+    // The `Y` of x·Y, which the sign leaves.
     (PHASE_X_IN, 0, &[(-1, Term::ByP)]),
-    (PHASE_Y_IN, 0, &[(1, Term::Acc(0)), (-1, Term::ByP)]),
-    // The entries by the second table slot: x·X and y·Y.
-    (PHASE_X_IN, 1, &[(-1, Term::ByQ)]),
+    // The `X` of x·X, which the sign negates, and the `Y` of y·Y, which it leaves.
+    (PHASE_X_IN, 1, &[(-1, Term::ByQSigned)]),
     (PHASE_Y_IN, 1, &[(1, Term::Acc(1)), (-1, Term::ByQ)]),
     // The entries by the nibbles: x' + x'·w and y' − y'·w close the right-hand sides, and
     // t' = x'·y' opens.
@@ -90,8 +96,14 @@ const NEXT_ACCUMULATORS: [NextAccumulator; 13] = [
 /// its groups of every entry before the next chunk starts), but not the set of constraints;
 /// the prover and the verifier both fold in the order of the sections.  Every chunk of a product piece computes the selected table
 /// constants again, so fewer chunks cost less, and more chunks take less memory.
-const PIECE_PLAN: [(usize, usize, bool); 4] =
-    [(0, 5, false), (5, 3, true), (8, 2, true), (10, 3, true)];
+const PIECE_PLAN: [(usize, usize, bool); 6] = [
+    (0, 5, false),
+    (5, 2, true),
+    (7, 1, true),
+    (8, 1, true),
+    (9, 1, true),
+    (10, 3, true),
+];
 
 /// The groups of one chunk of a product entry.
 const GROUP_CHUNK: usize = ACC_GROUPS.div_ceil(GROUP_CHUNKS);
@@ -174,18 +186,44 @@ fn exprs<AB: AirBuilder<F = KoalaBear>>(
     cols.map(|col| row[col].into()).collect()
 }
 
-/// The selected table point's constant in a slot, as nibbles.
+/// The selected table point's constant in a slot, as nibbles, before the sign of the digit.
+///
+/// `hot` selects a magnitude, and the table holds the points of the magnitudes `1` to `8`.
+/// The neutral element, magnitude `0`, has the constants `D = 0`, `X = 0` and `Y = 1`, so the
+/// slot that reads `Y` holds a one in its lowest nibble on `identity_phase`.
 fn selected<AB: AirBuilder<F = KoalaBear>>(
     builder: &AB,
     hot: &[AB::Expr],
     slot: usize,
+    identity_phase: usize,
 ) -> Vec<AB::Expr> {
     (0..NIBBLES)
         .map(|nibble| {
-            hot.iter()
+            let table: AB::Expr = hot[1..]
+                .iter()
                 .enumerate()
                 .map(|(entry, hot)| hot.clone() * periodic(builder, table_col(slot, entry, nibble)))
-                .sum()
+                .sum();
+            if nibble == 0 {
+                table + hot[0].clone() * phase(builder, identity_phase)
+            } else {
+                table
+            }
+        })
+        .collect()
+}
+
+/// The one-hot bits that select a magnitude, for a constant that is `sign`-ed or not: a
+/// constant that the sign of the digit negates is selected with the positive bits minus the
+/// negative ones, and one that it leaves is selected with their sum.
+fn selection<AB: AirBuilder<F = KoalaBear>>(local: &[AB::Var], negated: bool) -> Vec<AB::Expr> {
+    (0..DIGIT_MAGNITUDES)
+        .map(|magnitude| {
+            let (pos, neg): (AB::Expr, AB::Expr) = (
+                local[HOT_BASE + magnitude].into(),
+                local[HOT_NEG_BASE + magnitude].into(),
+            );
+            if negated { pos - neg } else { pos + neg }
         })
         .collect()
 }
@@ -229,7 +267,9 @@ struct Products<AB: AirBuilder<F = KoalaBear>> {
     value: Option<Groups<AB::Expr>>,
     by_nibbles: Option<Groups<AB::Expr>>,
     by_slot_p: Option<Groups<AB::Expr>>,
+    by_slot_p_signed: Option<Groups<AB::Expr>>,
     by_slot_q: Option<Groups<AB::Expr>>,
+    by_slot_q_signed: Option<Groups<AB::Expr>>,
 }
 
 #[inline(never)]
@@ -241,13 +281,15 @@ fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
     let main = builder.main();
     let (local, next) = (main.current_slice(), main.next_slice());
     let bits = exprs::<AB>(local, 0..VALUE_BITS);
-    let hot = exprs::<AB>(local, HOT_BASE..HOT_BASE + WINDOW_ENTRIES);
+    let (hot, hot_signed) = (selection::<AB>(local, false), selection::<AB>(local, true));
 
     let mut products = Products::<AB> {
         value: None,
         by_nibbles: None,
         by_slot_p: None,
+        by_slot_p_signed: None,
         by_slot_q: None,
+        by_slot_q_signed: None,
     };
     for &(on, slot, terms) in &NEXT_ACCUMULATORS[entries] {
         for &(_, term) in terms {
@@ -260,12 +302,22 @@ fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
                     products.by_nibbles = Some(product_groups_in(&bits, &nibbles, groups.clone()));
                 }
                 Term::ByP if products.by_slot_p.is_none() => {
-                    let slot = selected(builder, &hot, PERIODIC_TABLE_P_BASE);
+                    let slot = selected(builder, &hot, PERIODIC_TABLE_P_BASE, PHASE_X_IN);
                     products.by_slot_p = Some(product_groups_in(&bits, &slot, groups.clone()));
                 }
+                Term::ByPSigned if products.by_slot_p_signed.is_none() => {
+                    let slot = selected(builder, &hot_signed, PERIODIC_TABLE_P_BASE, PHASE_X_IN);
+                    products.by_slot_p_signed =
+                        Some(product_groups_in(&bits, &slot, groups.clone()));
+                }
                 Term::ByQ if products.by_slot_q.is_none() => {
-                    let slot = selected(builder, &hot, PERIODIC_TABLE_Q_BASE);
+                    let slot = selected(builder, &hot, PERIODIC_TABLE_Q_BASE, PHASE_Y_IN);
                     products.by_slot_q = Some(product_groups_in(&bits, &slot, groups.clone()));
+                }
+                Term::ByQSigned if products.by_slot_q_signed.is_none() => {
+                    let slot = selected(builder, &hot_signed, PERIODIC_TABLE_Q_BASE, PHASE_Y_IN);
+                    products.by_slot_q_signed =
+                        Some(product_groups_in(&bits, &slot, groups.clone()));
                 }
                 _ => {}
             }
@@ -282,7 +334,13 @@ fn eval_accumulators<AB: AirBuilder<F = KoalaBear>>(
                         Term::Value => products.value.as_ref().unwrap()[group].clone(),
                         Term::ByNibbles => products.by_nibbles.as_ref().unwrap()[group].clone(),
                         Term::ByP => products.by_slot_p.as_ref().unwrap()[group].clone(),
+                        Term::ByPSigned => {
+                            products.by_slot_p_signed.as_ref().unwrap()[group].clone()
+                        }
                         Term::ByQ => products.by_slot_q.as_ref().unwrap()[group].clone(),
+                        Term::ByQSigned => {
+                            products.by_slot_q_signed.as_ref().unwrap()[group].clone()
+                        }
                     };
                     value * KoalaBear::from_i32(sign)
                 })
@@ -372,39 +430,98 @@ fn eval_registers<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
 }
 
 /// One table point is selected per step, and the digit register assembles the scalar.
+///
+/// The scalar is recoded into signed digits `d_i` in `[-8, 8]`, one per window, so that
+/// `u_i = d_i + 16·c_out_i − c_in_i` for the clamped window `u_i`, with `c_in` of a window the
+/// `c_out` of the one below it and `c_in = 0` at the bottom, and `c_out = 0` at the top.  The
+/// sum `Σ u_i·16^i` then equals `Σ d_i·16^i`, whatever the carries are, which is all the
+/// scalar multiplication needs; the carries need only be bits, which every column of the
+/// selection block is.
 #[inline(never)]
 fn eval_table_selection<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
     let main = builder.main();
     let (local, next) = (main.current_slice(), main.next_slice());
-    let hot = exprs::<AB>(local, HOT_BASE..HOT_BASE + WINDOW_ENTRIES);
+    let (hot, hot_signed) = (selection::<AB>(local, false), selection::<AB>(local, true));
 
-    // One table point is selected per step, and stays selected while its constants are read.
+    // One magnitude with one sign is selected per step, and stays selected while its constants
+    // are read.
     let on = phase(builder, PHASE_T);
     builder
         .when(on)
         .assert_one(hot.iter().cloned().sum::<AB::Expr>());
-    let keep_hot = phases(
+    let keep_selection = phases(
         builder,
         &[PHASE_T, PHASE_CHECK_T, PHASE_W, PHASE_CHECK_W, PHASE_X_IN],
     );
-    for entry in 0..WINDOW_ENTRIES {
+    for col in HOT_BASE..HOT_NEG_BASE + DIGIT_MAGNITUDES {
         builder
-            .when(keep_hot.clone())
-            .assert_eq(next[HOT_BASE + entry], local[HOT_BASE + entry]);
+            .when(keep_selection.clone())
+            .assert_eq(next[col], local[col]);
     }
 
-    // The digit register assembles the selected entries of consecutive steps into one
-    // scalar limb, most significant window first, and the limb must be the payload's.
-    let digit: AB::Expr = hot
+    // The carries stay for the whole step, and the carry out of a step is the carry in of
+    // the next.
+    let keep_carries = all_phases_but(builder, PHASE_XY);
+    for col in [CARRY_IN_COL, CARRY_OUT_COL] {
+        builder
+            .when(keep_carries.clone())
+            .assert_eq(next[col], local[col]);
+    }
+    let on = phase(builder, PHASE_XY);
+    builder
+        .when(on)
+        .assert_eq(next[CARRY_IN_COL], local[CARRY_OUT_COL]);
+
+    // The carry out is fixed by the digit and the carry in: it is set exactly when the digit is
+    // negative, or zero below a carry.  That keeps the clamped window `d + 16·c_out − c_in`
+    // within `[0, 15]`, as a nibble must be: the limb check weighs the windows of a limb
+    // otherwise than the scalar does, so a window that left its range could move value from one
+    // byte of a limb to the other and change the scalar the table points are added up for.
+    let negative: AB::Expr = (1..DIGIT_MAGNITUDES)
+        .map(|magnitude| AB::Expr::from(local[HOT_NEG_BASE + magnitude]))
+        .sum();
+    let zero: AB::Expr = AB::Expr::from(local[HOT_BASE]) + local[HOT_NEG_BASE];
+    let on = phase(builder, PHASE_T);
+    builder
+        .when(on)
+        .assert_eq(local[CARRY_OUT_COL], negative + zero * local[CARRY_IN_COL]);
+
+    // The clamped window the signed digit stands for.
+    let digit: AB::Expr = hot_signed
         .iter()
         .enumerate()
-        .map(|(entry, hot)| hot.clone() * KoalaBear::from_usize(entry))
+        .map(|(magnitude, hot)| hot.clone() * KoalaBear::from_usize(magnitude))
         .sum();
+    let window = digit + local[CARRY_OUT_COL] * KoalaBear::from_u32(16) - local[CARRY_IN_COL];
+
+    // Clamping keeps only part of the raw nibble in the first and the last window.  The raw
+    // nibble is given by the junk bits there, and the clamped window must be what they leave:
+    // `8·b3` in the first window, and `4 + b0 + 2·b1` in the last.  The last window also has
+    // no carry out.
+    let junk: Vec<AB::Expr> = exprs::<AB>(local, JUNK_BASE..JUNK_BASE + JUNK_BITS);
+    let raw_junk = pack(&junk);
+    let first = periodic::<AB>(builder, PERIODIC_START);
+    let last = periodic::<AB>(builder, PERIODIC_LAST_STEP);
+    builder
+        .assert_zero(first.clone() * (window.clone() - junk[3].clone() * KoalaBear::from_u32(8)));
+    builder.assert_zero(
+        last.clone()
+            * (window.clone()
+                - KoalaBear::from_u32(4)
+                - junk[0].clone()
+                - junk[1].clone() * KoalaBear::from_u32(2)),
+    );
+    builder.assert_zero(last.clone() * local[CARRY_OUT_COL]);
+
+    // The digit register assembles the raw nibbles of the steps of a limb, each by its
+    // weight, and the limb must be the payload's.
+    let raw = (AB::Expr::ONE - first.clone() - last.clone()) * window + (first + last) * raw_junk;
     let continues = AB::Expr::ONE - periodic(builder, PERIODIC_LIMB_START);
+    let weight: AB::Expr = periodic(builder, PERIODIC_DIGIT_WEIGHT);
     let on = phase(builder, PHASE_T);
     builder.when(on).assert_eq(
         next[DIGITS_COL],
-        continues * local[DIGITS_COL] * KoalaBear::from_usize(WINDOW_ENTRIES) + digit,
+        continues * local[DIGITS_COL] + weight * raw,
     );
     let on = all_phases_but(builder, PHASE_T);
     builder
@@ -437,6 +554,7 @@ fn eval_first_and_final_rows<AB: AirBuilder<F = KoalaBear>>(
     for group in 0..ACC_GROUPS {
         start.assert_zero(local[ACC_BASE[0] + group]);
     }
+    start.assert_zero(local[CARRY_IN_COL]);
     for limb in 0..BUS_LIMBS {
         start.assert_zero(local[bus_x_cols[limb]]);
         start.assert_eq(local[BUS_Y_COLS[limb]], KoalaBear::from_bool(limb == 0));

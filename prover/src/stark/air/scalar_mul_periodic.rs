@@ -3,10 +3,11 @@
 //! The layout they follow is in [`ed25519_pokos_air::scalar_mul`].
 
 use ed25519_pokos_air::scalar_mul::{
-    FINAL_X_ROW, FINAL_Y_ROW, FIRST_ROW, NIBBLES, PERIODIC_FINAL_X, PERIODIC_FINAL_Y,
-    PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START, PERIODIC_PHASE_BASE, PERIODIC_START,
-    PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PHASE_CHECK_T, PHASE_T, PHASE_X_IN, PHASE_Y_IN,
-    STEP_ROWS, STEPS_PER_LIMB, step_window, table_col,
+    FINAL_X_ROW, FINAL_Y_ROW, FIRST_ROW, NIBBLES, PERIODIC_DIGIT_WEIGHT, PERIODIC_FINAL_X,
+    PERIODIC_FINAL_Y, PERIODIC_LAST_STEP, PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START,
+    PERIODIC_PHASE_BASE, PERIODIC_START, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE,
+    PHASE_CHECK_T, PHASE_T, PHASE_X_IN, PHASE_Y_IN, STEP_ROWS, STEPS_PER_LIMB, digit_weight,
+    step_limb, table_col,
 };
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
@@ -23,6 +24,11 @@ pub(super) fn nibbles_of(value: &num_bigint::BigUint) -> [KoalaBear; NIBBLES] {
     })
 }
 
+/// [`balanced_of`], as field elements.
+pub(super) fn balanced_digits_of(value: &num_bigint::BigUint) -> [KoalaBear; NIBBLES] {
+    crate::curve::balanced_digits(value).map(|digit| KoalaBear::from_i32(i32::from(digit)))
+}
+
 /// Fills the periodic columns of the scalar multiplication.
 pub(super) fn fill_periodic_columns(columns: &mut [Vec<KoalaBear>]) {
     columns[PERIODIC_START][FIRST_ROW] = KoalaBear::ONE;
@@ -37,18 +43,33 @@ pub(super) fn fill_periodic_columns(columns: &mut [Vec<KoalaBear>]) {
             }
         }
 
-        let (limb, position) = (step / STEPS_PER_LIMB, step % STEPS_PER_LIMB);
+        let position = step % STEPS_PER_LIMB;
         if position == 0 {
             columns[PERIODIC_LIMB_START][first_row + PHASE_T] = KoalaBear::ONE;
         }
         if position == STEPS_PER_LIMB - 1 {
-            columns[PERIODIC_LIMB_CHECK_BASE + limb][first_row + PHASE_CHECK_T] = KoalaBear::ONE;
+            columns[PERIODIC_LIMB_CHECK_BASE + step_limb(step)][first_row + PHASE_CHECK_T] =
+                KoalaBear::ONE;
+        }
+        columns[PERIODIC_DIGIT_WEIGHT][first_row + PHASE_T] =
+            KoalaBear::from_u32(digit_weight(step));
+        if step + 1 == WINDOW_COUNT {
+            columns[PERIODIC_LAST_STEP][first_row + PHASE_T] = KoalaBear::ONE;
         }
 
-        for (entry, point) in base_table()[step_window(step)].iter().enumerate() {
-            let (x, y) = (nibbles_of(&point.point.x), nibbles_of(&point.point.y));
+        // The magnitudes `1` to `8`; the neutral element has no columns.
+        for (entry, point) in base_table()[step].iter().skip(1).enumerate() {
+            // `D` and `X` are negated with the sign of the digit, so they take balanced digits.
+            let (x, y) = (
+                balanced_digits_of(&point.point.x),
+                nibbles_of(&point.point.y),
+            );
             for (phase, slot, constant) in [
-                (PHASE_T, PERIODIC_TABLE_P_BASE, nibbles_of(&point.dxy)),
+                (
+                    PHASE_T,
+                    PERIODIC_TABLE_P_BASE,
+                    balanced_digits_of(&point.dxy),
+                ),
                 (PHASE_X_IN, PERIODIC_TABLE_P_BASE, y),
                 (PHASE_X_IN, PERIODIC_TABLE_Q_BASE, x),
                 (PHASE_Y_IN, PERIODIC_TABLE_P_BASE, x),

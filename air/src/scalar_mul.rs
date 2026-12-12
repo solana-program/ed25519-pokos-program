@@ -70,7 +70,7 @@ use crate::columns::{
     LIMB_BASE, PAYLOAD_BASE, PERIODIC_SHA_WIDTH, SCALAR_MUL_EXTRA_BASE, SCALAR_MUL_EXTRA_COLS,
     SEGMENT_ROWS,
 };
-use crate::{FIELD_BITS, SEGMENT_COUNT, WINDOW_COUNT, WINDOW_ENTRIES};
+use crate::{FIELD_BITS, SEGMENT_COUNT, WINDOW_COUNT};
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
 
@@ -121,11 +121,52 @@ pub const VALUE_BITS: usize = FIELD_BITS;
 /// First of the carry bits of the addition `value + 19` that a final row performs.
 pub const CANONICAL_CARRY_BASE: usize = VALUE_BITS;
 
-/// First of the [`WINDOW_ENTRIES`] one-hot bits that select the step's table point.
+/// Number of magnitudes a signed window digit takes: `0` to `8`.
+pub const DIGIT_MAGNITUDES: usize = 9;
+
+/// Number of table points a window holds: the multiples `1` to `8` of its base.  The
+/// magnitude `0` selects the neutral element, whose constants are not stored.
+pub const TABLE_ENTRIES: usize = DIGIT_MAGNITUDES - 1;
+
+/// First of the [`DIGIT_MAGNITUDES`] one-hot bits that select a positive digit's magnitude,
+/// and with it the table point.  The next [`DIGIT_MAGNITUDES`] columns, from [`HOT_NEG_BASE`],
+/// do the same for a negative digit, so that exactly one of the 18 bits is set, and the sign
+/// is the sum of the second nine.
 ///
-/// They sit past the bits of the widest check row, so the rows from [`PHASE_T`] to
-/// [`PHASE_Y_IN`] can all carry them.
-pub const HOT_BASE: usize = LIMB_BASE - WINDOW_ENTRIES;
+/// The bits sit past the carry bits of the product rows, so the rows from [`PHASE_T`] to
+/// [`PHASE_Y_IN`], which carry them, can hold those too.  Their columns are bit columns,
+/// which the AIR constrains to bits on every row.  Keeping the sign in the selection, rather
+/// than in a column of its own that multiplies the table constants, is what keeps the degree
+/// of the constraints down: a constant is selected by `Σ (pos - neg) · column`.
+pub const HOT_BASE: usize = PRODUCT_SHAPE.bits();
+
+/// First of the one-hot bits that select a negative digit's magnitude.
+pub const HOT_NEG_BASE: usize = HOT_BASE + DIGIT_MAGNITUDES;
+
+/// The carry the recoding takes from the window below, kept from the row of [`PHASE_T`] to the
+/// row of [`PHASE_XY`].  It sits past the carry bits of every row, in the bit columns.
+pub const CARRY_IN_COL: usize = X_SHAPE.bits();
+
+/// The carry the recoding hands to the window above.
+pub const CARRY_OUT_COL: usize = CARRY_IN_COL + 1;
+
+/// Number of bits that carry what clamping drops from the first and the last window.
+pub const JUNK_BITS: usize = 4;
+
+/// First of the [`JUNK_BITS`] bits that hold the raw digit of the first and the last window,
+/// on their [`PHASE_T`] row, which has free bit columns after its value.
+///
+/// Clamping keeps only part of the hash nibble in those two windows, so the raw nibble is
+/// not a function of the signed digit.  These bits are the raw nibble, least significant
+/// first, and the constraints tie the clamped part of them to the digit.
+pub const JUNK_BASE: usize = VALUE_BITS;
+
+const _: () = {
+    assert!(JUNK_BASE + JUNK_BITS <= HOT_BASE);
+    assert!(HOT_NEG_BASE + DIGIT_MAGNITUDES <= CARRY_IN_COL);
+    assert!(Y_SHAPE.bits() == X_SHAPE.bits());
+    assert!(CARRY_OUT_COL < LIMB_BASE);
+};
 
 /// Number of four-bit digits of a field element.
 pub const NIBBLES: usize = FIELD_BITS.div_ceil(4);
@@ -181,7 +222,6 @@ const _: () = {
     assert!(CANONICAL_CARRY_BASE + BUS_LIMBS <= HOT_BASE);
     // The canonical-form check sums below `2^(BUS_LIMB_BITS + 1)`, which must not reach p.
     assert!(1_u64 << (BUS_LIMB_BITS + 1) < 2_130_706_433);
-    assert!(X_SHAPE.bits() <= HOT_BASE && Y_SHAPE.bits() <= HOT_BASE);
 };
 
 // ─── Periodic columns ────────────────────────────────────────────────────────
@@ -205,19 +245,29 @@ pub const PERIODIC_LIMB_START: usize = PERIODIC_FINAL_Y + 1;
 /// the step that completes scalar limb `i`.
 pub const PERIODIC_LIMB_CHECK_BASE: usize = PERIODIC_LIMB_START + 1;
 
+/// On the [`PHASE_T`] row of each step, the weight of the step's raw nibble in its scalar
+/// limb; see [`digit_weight`].  0 elsewhere.
+pub const PERIODIC_DIGIT_WEIGHT: usize = PERIODIC_LIMB_CHECK_BASE + SCALAR_LIMBS;
+
+/// 1 on the [`PHASE_T`] row of the last step, 0 elsewhere.
+pub const PERIODIC_LAST_STEP: usize = PERIODIC_DIGIT_WEIGHT + 1;
+
 /// First column of the first table slot; see [`table_col`].
 ///
 /// A slot holds one constant of every table point of the row's step, as nibbles:
-/// `D` on [`PHASE_T`], `Y` on [`PHASE_X_IN`] and `X` on [`PHASE_Y_IN`].
-pub const PERIODIC_TABLE_P_BASE: usize = PERIODIC_LIMB_CHECK_BASE + SCALAR_LIMBS;
+/// `D` on [`PHASE_T`], `Y` on [`PHASE_X_IN`] and `X` on [`PHASE_Y_IN`].  The points are the
+/// multiples `1` to `8` of the window's base; the neutral element has no columns, because
+/// its constants are `0` and `1` and the AIR writes them down itself.
+pub const PERIODIC_TABLE_P_BASE: usize = PERIODIC_LAST_STEP + 1;
 
 /// First column of the second table slot: `X` on [`PHASE_X_IN`] and `Y` on [`PHASE_Y_IN`].
-pub const PERIODIC_TABLE_Q_BASE: usize = PERIODIC_TABLE_P_BASE + WINDOW_ENTRIES * NIBBLES;
+pub const PERIODIC_TABLE_Q_BASE: usize = PERIODIC_TABLE_P_BASE + TABLE_ENTRIES * NIBBLES;
 
 /// Total number of periodic columns.
-pub const PERIODIC_WIDTH: usize = PERIODIC_TABLE_Q_BASE + WINDOW_ENTRIES * NIBBLES;
+pub const PERIODIC_WIDTH: usize = PERIODIC_TABLE_Q_BASE + TABLE_ENTRIES * NIBBLES;
 
 /// The periodic column of `nibble` of table point `entry`, in the slot starting at `base`.
+/// Table point `entry` is the multiple `entry + 1` of the window's base.
 pub fn table_col(base: usize, entry: usize, nibble: usize) -> usize {
     base + entry * NIBBLES + nibble
 }
@@ -227,19 +277,34 @@ pub fn table_col(base: usize, entry: usize, nibble: usize) -> usize {
 /// Number of 16-bit limbs of the scalar in the payload register.
 pub const SCALAR_LIMBS: usize = 16;
 
-/// Number of steps that consume one scalar limb, most significant window first.
+/// Number of steps that consume one scalar limb.
 pub const STEPS_PER_LIMB: usize = WINDOW_COUNT / SCALAR_LIMBS;
 
 /// The scalar window that step `step` adds, counted from the least significant.
 ///
-/// Steps follow the payload register, whose limbs hold the digest as big-endian words,
-/// while the scalar reads the same bytes little-endian.
-pub fn step_window(step: usize) -> usize {
-    let (limb_index, position) = (step / STEPS_PER_LIMB, step % STEPS_PER_LIMB);
-    let (word, limb) = (limb_index / 4, limb_index % 4);
-    // The digest byte that holds the upper half of this limb.
-    let byte = 8 * word + 6 - 2 * limb;
-    [2 * byte + 1, 2 * byte, 2 * byte + 3, 2 * byte + 2][position]
+/// The steps run from the least significant window up, because the recoding of a window
+/// takes a carry from the one below.
+pub const fn step_window(step: usize) -> usize {
+    step
+}
+
+/// The scalar limb that step `step` completes or contributes to.
+///
+/// The payload register holds the digest as big-endian words of four limbs, least
+/// significant limb first, while the scalar reads the same bytes little-endian: the four
+/// windows of a limb are the two bytes `2g` and `2g + 1` of the digest, and limb `g` of the
+/// scalar order is limb `3 - g % 4` of word `g / 4`.
+pub const fn step_limb(step: usize) -> usize {
+    let group = step / STEPS_PER_LIMB;
+    4 * (group / 4) + 3 - group % 4
+}
+
+/// The weight of a step's raw nibble in its limb.
+///
+/// A limb is `byte(2g) · 256 + byte(2g + 1)`, and the windows of the four steps are the low
+/// and the high nibble of the first byte, then of the second.
+pub const fn digit_weight(step: usize) -> u32 {
+    [256, 4096, 1, 16][step % STEPS_PER_LIMB]
 }
 
 // ─── Carry rows ──────────────────────────────────────────────────────────────
@@ -272,25 +337,31 @@ pub const CARRIES: usize = ACC_GROUPS - 1;
 /// Largest coefficient a product of bits and nibbles puts on one bit position, after folding.
 pub const PRODUCT_BOUND: u32 = 15 * 19 * NIBBLES as u32;
 
+/// The same for a product of bits and the balanced digits of a table constant that the sign
+/// of the window digit negates, which lie in `[-7, 8]`.  The sign flips the product, so its
+/// coefficients range over `[-SIGNED_PRODUCT_BOUND, SIGNED_PRODUCT_BOUND]`.
+pub const SIGNED_PRODUCT_BOUND: u32 = 8 * 19 * NIBBLES as u32;
+
 /// Slack the offsets leave below the smallest coefficient, for the quotient's own terms.
 const SHAPE_SLACK: u32 = 512;
 
-/// Shape for `t = x·y` and `w = D·t`: one product, minus a value.
+/// Shape for `t = x·y` and `w = D·t`: one product, minus a value.  The product of the second
+/// identity is signed.
 pub const PRODUCT_SHAPE: CarryShape = CarryShape {
     width: 15,
-    offset: SHAPE_SLACK,
+    offset: SIGNED_PRODUCT_BOUND + 1 + SHAPE_SLACK,
 };
 
-/// Shape for `x' + x'·w − x·Y − y·X`.
+/// Shape for `x' + x'·w − x·Y ∓ y·X`, with the sign of the digit on the last product.
 pub const X_SHAPE: CarryShape = CarryShape {
     width: 16,
-    offset: 2 * PRODUCT_BOUND + SHAPE_SLACK,
+    offset: PRODUCT_BOUND + SIGNED_PRODUCT_BOUND + SHAPE_SLACK,
 };
 
-/// Shape for `y' − y'·w − y·Y − x·X`.
+/// Shape for `y' − y'·w − y·Y ∓ x·X`, with the sign of the digit on the last product.
 pub const Y_SHAPE: CarryShape = CarryShape {
     width: 16,
-    offset: 3 * PRODUCT_BOUND + SHAPE_SLACK,
+    offset: 2 * PRODUCT_BOUND + SIGNED_PRODUCT_BOUND + SHAPE_SLACK,
 };
 
 /// Group that takes the `−quotient · 2²⁵⁵` term of `quotient · q`.
@@ -394,17 +465,37 @@ pub fn product_groups_in<R: Algebra<KoalaBear>>(
         }
     };
 
+    // The pairs of a group and a nibble that start at the same bit share the window, as a
+    // start is `14 g - 4 n`, so the windows are cached by their start.  A start is at least
+    // `-4 (NIBBLES - 1)` and, folded, at most `FIELD_BITS + 14 (ACC_GROUPS - 1)`.
+    let lowest = 4 * (NIBBLES as isize - 1);
+    let slots = (lowest as usize) + FIELD_BITS + GROUP_BITS * ACC_GROUPS + 1;
+    let mut direct_cache: Vec<Option<R>> = alloc::vec![None; slots];
+    let mut folded_cache: Vec<Option<R>> = alloc::vec![None; slots];
+
     let mut groups: Groups<R> = core::array::from_fn(|_| R::ZERO);
     for group in wanted {
         // Group `g` holds positions `14 g ..` of the sum, fewer in the last group.
         let direct_length = GROUP_BITS.min(FIELD_BITS - group * GROUP_BITS);
+        // Only the last group is shorter, and it has no folded part.
+        let cacheable = direct_length == GROUP_BITS;
         for (n, nibble) in nibbles.iter().enumerate() {
             let start = (group * GROUP_BITS) as isize - 4 * n as isize;
-            let mut terms = window(start, direct_length);
+            let slot = (start + lowest) as usize;
+            let mut terms = if cacheable {
+                direct_cache[slot]
+                    .get_or_insert_with(|| window(start, direct_length))
+                    .clone()
+            } else {
+                window(start, direct_length)
+            };
             // The folded bits sit 255 further on, and a position past bit 254 is worth 19
             // times its place; the last group has none.
             if group * GROUP_BITS < FOLD_REACH {
-                terms += window(start + FIELD_BITS as isize, GROUP_BITS) * KoalaBear::new(19);
+                let folded = folded_cache[slot]
+                    .get_or_insert_with(|| window(start + FIELD_BITS as isize, GROUP_BITS))
+                    .clone();
+                terms += folded * KoalaBear::new(19);
             }
             groups[group] += nibble.clone() * terms;
         }
@@ -476,13 +567,19 @@ mod tests {
     }
 
     #[test]
-    fn steps_cover_every_window_once() {
-        let mut seen = [false; WINDOW_COUNT];
+    fn steps_cover_every_limb_once_and_weigh_its_nibbles() {
+        let mut seen = [0; SCALAR_LIMBS];
         for step in 0..WINDOW_COUNT {
-            seen[step_window(step)] = true;
+            seen[step_limb(step)] += 1;
         }
+        assert!(seen.iter().all(|&steps| steps == STEPS_PER_LIMB));
 
-        assert!(seen.iter().all(|&window| window));
+        // The weights of the four steps of a limb are the four nibbles of 16 bits.
+        for first in (0..WINDOW_COUNT).step_by(STEPS_PER_LIMB) {
+            let mut weights: Vec<u32> = (first..first + STEPS_PER_LIMB).map(digit_weight).collect();
+            weights.sort_unstable();
+            assert_eq!(weights, [1, 16, 256, 4096]);
+        }
     }
 
     /// Every carry equation reads `group + carry_in = 2^GROUP_BITS · carry_out`.  Over the
@@ -491,11 +588,12 @@ mod tests {
     #[test]
     fn carry_shapes_are_sound_and_complete() {
         let product = i64::from(PRODUCT_BOUND);
+        let signed = i64::from(SIGNED_PRODUCT_BOUND);
         // Per bit position: the smallest and largest coefficient of each identity.
         for (shape, lowest, highest) in [
-            (PRODUCT_SHAPE, -1, product),
-            (X_SHAPE, -2 * product, product + 1),
-            (Y_SHAPE, -3 * product, 1),
+            (PRODUCT_SHAPE, -signed - 1, product),
+            (X_SHAPE, -product - signed, product + signed + 1),
+            (Y_SHAPE, -2 * product - signed, signed + 1),
         ] {
             let offset = i64::from(shape.offset);
             let (field_min, field_max) = (-offset, (1_i64 << shape.width) - 1 - offset);
@@ -517,6 +615,105 @@ mod tests {
             // the quotient's terms.
             let slack = i64::from(SHAPE_SLACK) / 2;
             assert!(lowest - slack >= field_min && highest + slack <= field_max);
+        }
+    }
+
+    /// The scalars that the windows of the constraints add up to for a digest, as 16-bit
+    /// digits with the carry that is left, so that equal scalars compare equal.
+    ///
+    /// A window `u = d + 16·c_out − c_in` with `|d| <= 8` must meet the limb check, which
+    /// weighs the raw nibbles of a limb by [`digit_weight`], and the clamping of the first and
+    /// the last window.  With `pinned`, the carry out is the one the constraints fix: set
+    /// exactly when the digit is negative, or zero below a carry.
+    fn allowed_scalars(digest: &[u8; 32], pinned: bool) -> alloc::collections::BTreeSet<Vec<i64>> {
+        use alloc::collections::BTreeMap;
+        use alloc::collections::BTreeSet;
+        use alloc::vec;
+
+        let raw: Vec<i64> = digest
+            .iter()
+            .flat_map(|&b| [i64::from(b & 15), i64::from(b >> 4)])
+            .collect();
+        let limb_of = |g: usize| i64::from(digest[2 * g]) * 256 + i64::from(digest[2 * g + 1]);
+        let mut clamped = raw.clone();
+        clamped[0] &= 8;
+        clamped[WINDOW_COUNT - 1] = (raw[WINDOW_COUNT - 1] & 3) | 4;
+
+        // (carry in, carry of the sum so far) -> digits so far.
+        let mut states: BTreeMap<(i64, i64), BTreeSet<Vec<i64>>> = BTreeMap::new();
+        states.insert((0, 0), BTreeSet::from([vec![]]));
+        for g in 0..SCALAR_LIMBS {
+            // Every way the four windows of limb `g` can go, from a carry in.
+            let mut next: BTreeMap<(i64, i64), BTreeSet<Vec<i64>>> = BTreeMap::new();
+            for ((cin0, sum_carry), prefixes) in &states {
+                let mut ways = vec![(*cin0, 0_i64, 0_i64)];
+                for k in 0..STEPS_PER_LIMB {
+                    let i = STEPS_PER_LIMB * g + k;
+                    let mut more = Vec::new();
+                    for &(cin, limb, value) in &ways {
+                        for d in -8..=8_i64 {
+                            for cout in 0..=1_i64 {
+                                let rule = i64::from(d < 0) | (i64::from(d == 0) & cin);
+                                if (pinned && cout != rule) || (i == WINDOW_COUNT - 1 && cout == 1)
+                                {
+                                    continue;
+                                }
+                                let u = d + 16 * cout - cin;
+                                if (i == 0 || i == WINDOW_COUNT - 1) && u != clamped[i] {
+                                    continue;
+                                }
+                                let digit = if i == 0 || i == WINDOW_COUNT - 1 {
+                                    raw[i]
+                                } else {
+                                    u
+                                };
+                                let weight = i64::from(digit_weight(i));
+                                more.push((cout, limb + weight * digit, value + (u << (4 * k))));
+                            }
+                        }
+                    }
+                    ways = more;
+                }
+                for (cout, limb, value) in ways {
+                    if limb != limb_of(g) {
+                        continue;
+                    }
+                    let total = value + sum_carry;
+                    let key = (cout, total.div_euclid(1 << 16));
+                    for prefix in prefixes {
+                        let mut digits = prefix.clone();
+                        digits.push(total.rem_euclid(1 << 16));
+                        next.entry(key).or_default().insert(digits);
+                    }
+                }
+            }
+            states = next;
+        }
+        states
+            .into_iter()
+            .filter(|((cout, _), _)| *cout == 0)
+            .flat_map(|((_, carry), set)| {
+                set.into_iter().map(move |mut digits| {
+                    digits.push(carry);
+                    digits
+                })
+            })
+            .collect()
+    }
+
+    /// The windows of the constraints stand for one scalar, the clamped one.  Without the rule
+    /// that fixes the carry out, a window could leave `[0, 15]` and move value from one byte
+    /// of a limb to the other.
+    #[test]
+    fn the_windows_leave_no_slack_in_the_scalar() {
+        let digests: [[u8; 32]; 3] = [
+            core::array::from_fn(|i| (i * 37 + 11) as u8),
+            core::array::from_fn(|i| (i * 91 + 200) as u8),
+            [0xff; 32],
+        ];
+        for digest in digests {
+            assert_eq!(allowed_scalars(&digest, true).len(), 1, "{digest:?}");
+            assert!(allowed_scalars(&digest, false).len() > 1, "{digest:?}");
         }
     }
 }

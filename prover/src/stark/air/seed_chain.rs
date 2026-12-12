@@ -170,13 +170,15 @@ mod tests {
 
     use super::super::SeedChainAir;
     use super::*;
-    use crate::curve::WINDOW_ENTRIES;
+    use crate::curve::WINDOW_COUNT;
+    use ed25519_pokos_air::columns::LIMB_BASE;
     use ed25519_pokos_air::columns::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE};
     use ed25519_pokos_air::scalar_mul::{
-        ACC_BASE, ACC_GROUPS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, DIGITS_COL, FINAL_X_ROW,
-        FINAL_Y_ROW, HOT_BASE, NIBBLE_BASE, NIBBLES, PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X,
-        PHASE_CHECK_Y, PHASE_T, PHASE_W, PHASE_X_IN, PHASE_X_OUT, PHASE_XY, PHASE_Y_IN,
-        PHASE_Y_OUT, PRODUCT_SHAPE, STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE,
+        ACC_BASE, ACC_GROUPS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CARRY_IN_COL, CARRY_OUT_COL,
+        DIGIT_MAGNITUDES, DIGITS_COL, FINAL_X_ROW, FINAL_Y_ROW, HOT_BASE, HOT_NEG_BASE, JUNK_BASE,
+        NIBBLE_BASE, NIBBLES, PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T,
+        PHASE_W, PHASE_X_IN, PHASE_X_OUT, PHASE_XY, PHASE_Y_IN, PHASE_Y_OUT, PRODUCT_SHAPE,
+        STEP_ROWS, VALUE_BITS, X_SHAPE, Y_SHAPE,
     };
 
     #[test]
@@ -273,7 +275,8 @@ mod tests {
         })
     }
 
-    /// The columns of `row` that can change by one without breaking a constraint.
+    /// The columns of `row` that can change without breaking a constraint: a bit column is
+    /// flipped, and any other column goes up by one.
     ///
     /// A cell is read only by the constraints of its own row and of the row before.
     fn free_columns(honest: &SeedChainTrace, row: usize) -> Vec<usize> {
@@ -281,12 +284,110 @@ mod tests {
         (0..AIR_WIDTH)
             .filter(|col| {
                 let cell = row * AIR_WIDTH + col;
-                main.values[cell] += KoalaBear::ONE;
+                let honest_value = main.values[cell];
+                main.values[cell] = if *col < LIMB_BASE {
+                    KoalaBear::ONE - honest_value
+                } else {
+                    honest_value + KoalaBear::ONE
+                };
                 let free = rows_satisfy_constraints(&main, &honest.public_values, [row - 1, row]);
-                main.values[cell] -= KoalaBear::ONE;
+                main.values[cell] = honest_value;
                 free
             })
             .collect()
+    }
+
+    /// Seeds whose scalars exercise the recoding: every kind of digit, and the carries.
+    fn edge_seeds() -> Vec<[u8; 32]> {
+        let mut seeds = vec![[0_u8; 32], [0xff; 32], [1; 32], [7; 32]];
+        seeds.extend((0..24_u8).map(|i| {
+            core::array::from_fn(|j| (usize::from(i) * 37 + j * 11 + usize::from(i) * j) as u8)
+        }));
+        seeds
+    }
+
+    #[test]
+    fn honest_traces_of_many_seeds_satisfy_constraints() {
+        for seed in edge_seeds() {
+            let honest = build_seed_chain_trace(&seed);
+            assert!(
+                rows_satisfy_constraints(&honest.trace, &honest.public_values, 0..TRACE_ROWS),
+                "seed {seed:?}"
+            );
+        }
+    }
+
+    /// Flips `columns` on every row of `step`, as a prover who changes its mind about the
+    /// step's digit would.
+    fn flip_step(main: &mut RowMajorMatrix<KoalaBear>, step: usize, columns: &[usize]) {
+        for row in FIRST_ROW + step * STEP_ROWS..FIRST_ROW + (step + 1) * STEP_ROWS {
+            for &col in columns {
+                let cell = &mut main.values[row * AIR_WIDTH + col];
+                *cell = KoalaBear::ONE - *cell;
+            }
+        }
+    }
+
+    /// A step cannot take another sign, another carry or other junk bits, even if every row
+    /// of the step agrees on it.
+    #[test]
+    fn a_changed_digit_register_is_rejected() {
+        let honest = honest_trace();
+        for step in [0, 1, 2, 30, 62, 63] {
+            for columns in [
+                vec![CARRY_IN_COL],
+                vec![CARRY_OUT_COL],
+                vec![CARRY_IN_COL, CARRY_OUT_COL],
+                vec![JUNK_BASE],
+                vec![JUNK_BASE + 3],
+            ] {
+                // The junk bits matter in the first and the last window only.
+                if columns[0] >= JUNK_BASE && !(step == 0 || step == WINDOW_COUNT - 1) {
+                    continue;
+                }
+                let mut main = honest.trace.clone();
+                flip_step(&mut main, step, &columns);
+                assert!(
+                    !rows_satisfy_constraints(&main, &honest.public_values, 0..TRACE_ROWS),
+                    "step {step} columns {columns:?}"
+                );
+            }
+        }
+    }
+
+    /// Another magnitude or the other sign is rejected, whichever it is, even if every row
+    /// that reads the table point agrees on it.  The zero digit has no sign.
+    #[test]
+    fn another_selection_is_rejected() {
+        let honest = honest_trace();
+        let columns = |sign: usize, magnitude: usize| [HOT_BASE, HOT_NEG_BASE][sign] + magnitude;
+        for step in [0, 1, 17, 62, 63] {
+            let first = FIRST_ROW + step * STEP_ROWS;
+            let (sign, magnitude) = (0..2)
+                .flat_map(|sign| (0..DIGIT_MAGNITUDES).map(move |m| (sign, m)))
+                .find(|&(sign, m)| {
+                    honest.trace.values[first * AIR_WIDTH + columns(sign, m)] == KoalaBear::ONE
+                })
+                .unwrap();
+            for (other_sign, other) in
+                (0..2).flat_map(|sign| (0..DIGIT_MAGNITUDES).map(move |m| (sign, m)))
+            {
+                if (other_sign, other) == (sign, magnitude) || (magnitude == 0 && other == 0) {
+                    continue;
+                }
+                let mut main = honest.trace.clone();
+                // The selection is kept from the row of `PHASE_T` to that of `PHASE_Y_IN`.
+                for row in first..=first + PHASE_Y_IN {
+                    let cell = |col: usize| row * AIR_WIDTH + col;
+                    main.values[cell(columns(sign, magnitude))] = KoalaBear::ZERO;
+                    main.values[cell(columns(other_sign, other))] = KoalaBear::ONE;
+                }
+                assert!(
+                    !rows_satisfy_constraints(&main, &honest.public_values, 0..TRACE_ROWS),
+                    "step {step}: {sign}/{magnitude} -> {other_sign}/{other}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -326,52 +427,57 @@ mod tests {
     fn every_used_cell_of_a_scalar_mul_step_is_constrained() {
         let honest = honest_trace();
         let range = |base: usize, len: usize| base..base + len;
-        // What a row leaves unused among its first LIMB_BASE columns, which hold bits.
-        let value_row = |hot: bool| {
-            let unused = if hot {
-                HOT_BASE
-            } else {
-                HOT_BASE + WINDOW_ENTRIES
-            };
-            (VALUE_BITS..unused).collect::<Vec<_>>()
+        // What a row leaves unused among its first LIMB_BASE columns, which hold bits.  A row
+        // that reads the table point uses the whole selection block; the others use the two
+        // carries of the recoding.
+        let unused_from = |bits: usize, used: &[usize]| {
+            (bits..LIMB_BASE)
+                .filter(|col| !used.contains(col))
+                .collect::<Vec<_>>()
         };
-        let check_row = |bits: usize, hot: bool| {
-            let unused = if hot {
-                HOT_BASE
-            } else {
-                HOT_BASE + WINDOW_ENTRIES
-            };
-            (bits..unused).collect::<Vec<_>>()
-        };
+        let carries = [CARRY_IN_COL, CARRY_OUT_COL];
+        let selection: Vec<usize> = (HOT_BASE..HOT_NEG_BASE + DIGIT_MAGNITUDES)
+            .chain(carries)
+            .collect();
+        let value_row = |used: &[usize]| unused_from(VALUE_BITS, used);
+        let check_row = |bits: usize, used: &[usize]| unused_from(bits, used);
         let nibbles = range(NIBBLE_BASE, NIBBLES);
         let acc = |slot: usize| range(ACC_BASE[slot], ACC_GROUPS);
 
         // A step in the middle of a scalar limb, so the digit register is read throughout.
         let step = 5;
         for (phase, bits, registers) in [
-            (PHASE_T, value_row(true), vec![nibbles.clone(), acc(1)]),
+            (
+                PHASE_T,
+                value_row(&selection),
+                vec![nibbles.clone(), acc(1)],
+            ),
             (
                 PHASE_CHECK_T,
-                check_row(PRODUCT_SHAPE.bits(), true),
+                check_row(PRODUCT_SHAPE.bits(), &selection),
                 vec![nibbles.clone()],
             ),
-            (PHASE_W, value_row(true), vec![nibbles.clone(), acc(0)]),
+            (
+                PHASE_W,
+                value_row(&selection),
+                vec![nibbles.clone(), acc(0)],
+            ),
             (
                 PHASE_CHECK_W,
-                check_row(PRODUCT_SHAPE.bits(), true),
+                check_row(PRODUCT_SHAPE.bits(), &selection),
                 vec![acc(0)],
             ),
-            (PHASE_X_IN, value_row(true), vec![acc(0), acc(1)]),
-            (PHASE_Y_IN, value_row(true), vec![]),
-            (PHASE_X_OUT, value_row(false), vec![]),
-            (PHASE_CHECK_X, check_row(X_SHAPE.bits(), false), vec![]),
-            (PHASE_Y_OUT, value_row(false), vec![acc(0)]),
+            (PHASE_X_IN, value_row(&selection), vec![acc(0), acc(1)]),
+            (PHASE_Y_IN, value_row(&selection), vec![]),
+            (PHASE_X_OUT, value_row(&carries), vec![]),
+            (PHASE_CHECK_X, check_row(X_SHAPE.bits(), &carries), vec![]),
+            (PHASE_Y_OUT, value_row(&carries), vec![acc(0)]),
             (
                 PHASE_CHECK_Y,
-                check_row(Y_SHAPE.bits(), false),
+                check_row(Y_SHAPE.bits(), &carries),
                 vec![acc(0)],
             ),
-            (PHASE_XY, value_row(false), vec![acc(0), acc(1)]),
+            (PHASE_XY, value_row(&carries), vec![acc(0), acc(1)]),
         ] {
             let mut expected = bits;
             expected.extend(registers.into_iter().flatten());
@@ -386,9 +492,19 @@ mod tests {
 
         // The final rows use the value, the carries of its addition and their bus.  The
         // row before the first of them still pins its nibble and digit registers.
-        let unused_bits = VALUE_BITS + BUS_LIMBS..HOT_BASE + WINDOW_ENTRIES;
-        let mut expected: Vec<usize> = unused_bits.chain(acc(0)).chain(acc(1)).collect();
+        // The carries of the recoding are still kept on the first of them.
+        let unused_bits = unused_from(VALUE_BITS + BUS_LIMBS, &[]);
+        let mut expected: Vec<usize> = unused_from(VALUE_BITS + BUS_LIMBS, &carries)
+            .into_iter()
+            .chain(acc(0))
+            .chain(acc(1))
+            .collect();
         assert_eq!(free_columns(&honest, FINAL_X_ROW), expected, "final x row");
+        expected = unused_bits
+            .into_iter()
+            .chain(acc(0))
+            .chain(acc(1))
+            .collect();
         expected.extend(
             nibbles
                 .chain(range(BUS_X_BASE, BUS_LIMBS))
@@ -451,5 +567,40 @@ mod tests {
             honest.public_values[DIGEST_LIMBS..],
             ed25519_pokos_air::public_key_values(&public_key)
         );
+    }
+
+    /// The public key of the trace is the RFC 8032 one, for the published vectors and for
+    /// seeds whose scalars exercise every digit and carry.
+    #[test]
+    fn public_keys_match_rfc_8032_and_the_reference_for_edge_seeds() {
+        let vectors = [
+            (
+                "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+                "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            ),
+            (
+                "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+                "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+            ),
+        ];
+        let unhex = |s: &str| -> [u8; 32] {
+            core::array::from_fn(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        };
+        for (seed, key) in &vectors {
+            let (seed, key) = (unhex(seed), unhex(key));
+            assert_eq!(crate::public_key(&seed), key);
+            let trace = build_seed_chain_trace(&seed);
+            assert_eq!(
+                trace.public_values[DIGEST_LIMBS..],
+                ed25519_pokos_air::public_key_values(&key)
+            );
+        }
+        for seed in edge_seeds() {
+            let trace = build_seed_chain_trace(&seed);
+            assert_eq!(
+                trace.public_values[DIGEST_LIMBS..],
+                ed25519_pokos_air::public_key_values(&crate::public_key(&seed))
+            );
+        }
     }
 }

@@ -99,9 +99,6 @@ pub const WINDOW_BITS: usize = 4;
 /// Number of windows of the scalar multiplication.
 pub const WINDOW_COUNT: usize = 256 / WINDOW_BITS;
 
-/// Number of table points of one window.
-pub const WINDOW_ENTRIES: usize = 1 << WINDOW_BITS;
-
 /// Limbs in one pre-feed-forward SHA-512 state: 8 words of [`LIMBS_PER_WORD`] limbs.
 pub const DIGEST_LIMBS: usize = 8 * LIMBS_PER_WORD;
 

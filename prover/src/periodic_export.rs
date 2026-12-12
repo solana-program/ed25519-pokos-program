@@ -7,11 +7,14 @@
 use ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
 use p3_field::PrimeField32;
 
-use crate::curve::base_table;
+use crate::curve::{balanced_digits, base_table};
 use crate::stark::seed_chain_periodic_columns;
 
 /// Bytes of one field element of the table.
 const FIELD_BYTES: usize = 32;
+
+/// Offset that makes a balanced digit, which lies in `[-7, 8]`, a nibble.
+pub const BALANCED_OFFSET: u8 = 7;
 
 /// Appends `value` as `FIELD_BYTES` little-endian bytes.
 fn push_field(out: &mut Vec<u8>, value: &num_bigint::BigUint) {
@@ -20,13 +23,25 @@ fn push_field(out: &mut Vec<u8>, value: &num_bigint::BigUint) {
     out.extend(core::iter::repeat_n(0, FIELD_BYTES - bytes.len()));
 }
 
+/// Appends the balanced digits of `value`, each as a nibble after adding [`BALANCED_OFFSET`],
+/// two to a byte, the lower digit first.
+fn push_balanced(out: &mut Vec<u8>, value: &num_bigint::BigUint) {
+    let digits = balanced_digits(value);
+    for pair in digits.chunks(2) {
+        let nibble = |digit: i8| (digit + BALANCED_OFFSET as i8) as u8;
+        out.push(nibble(pair[0]) | nibble(pair[1]) << 4);
+    }
+}
+
 /// Encodes the periodic columns of the seed-chain AIR.
 ///
 /// Layout, all integers little-endian:
 /// - `u32` number of sparse entries, then each as `u16` column, `u16` row, `u32` value, in
 ///   column-major order.  They cover the columns before the table and no zero value.
-/// - `WINDOW_COUNT` × `WINDOW_ENTRIES` table points in window-major order, each as
-///   the bytes of `x`, `y` and `d·x·y`.
+/// - `WINDOW_COUNT` × `TABLE_ENTRIES` table points in window-major order, the multiples `1`
+///   to `8` of the window's base, each as 32 bytes of `x`, of `y` and of `d·x·y`.  `y` is its
+///   little-endian bytes, which are its nibbles.  `x` and `d·x·y` are their balanced digits
+///   plus `BALANCED_OFFSET`, two to a byte: the AIR negates them with the sign of the digit.
 pub fn export_periodic_columns() -> Vec<u8> {
     let columns = seed_chain_periodic_columns();
     let mut sparse = Vec::new();
@@ -47,10 +62,10 @@ pub fn export_periodic_columns() -> Vec<u8> {
         out.extend_from_slice(&value.to_le_bytes());
     }
     for window in base_table() {
-        for entry in window {
-            push_field(&mut out, &entry.point.x);
+        for entry in &window[1..] {
+            push_balanced(&mut out, &entry.point.x);
             push_field(&mut out, &entry.point.y);
-            push_field(&mut out, &entry.dxy);
+            push_balanced(&mut out, &entry.dxy);
         }
     }
     out
@@ -60,9 +75,9 @@ pub fn export_periodic_columns() -> Vec<u8> {
 mod tests {
     use ed25519_pokos_air::scalar_mul::{
         FIRST_ROW, NIBBLES, PERIODIC_TABLE_Q_BASE, PERIODIC_WIDTH, PHASE_T, PHASE_X_IN, PHASE_Y_IN,
-        STEP_ROWS, step_window, table_col,
+        STEP_ROWS, TABLE_ENTRIES, table_col,
     };
-    use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT, WINDOW_ENTRIES};
+    use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
     use p3_field::PrimeCharacteristicRing;
     use p3_koala_bear::KoalaBear;
 
@@ -84,20 +99,21 @@ mod tests {
         }
         for step in 0..WINDOW_COUNT {
             let first_row = FIRST_ROW + step * STEP_ROWS;
-            for entry in 0..WINDOW_ENTRIES {
-                let at = (step_window(step) * WINDOW_ENTRIES + entry) * POINT_LEN;
-                let nibbles = |field: usize| -> Vec<KoalaBear> {
+            for entry in 0..TABLE_ENTRIES {
+                let at = (step * TABLE_ENTRIES + entry) * POINT_LEN;
+                // `offset` is what the export added to each digit.
+                let nibbles = |field: usize, offset: i32| -> Vec<KoalaBear> {
                     let from = at + FIELD_BYTES * field;
                     let field_bytes = &table[from..from + FIELD_BYTES];
                     (0..NIBBLES)
                         .map(|k| {
-                            KoalaBear::from_u32(u32::from(
-                                (field_bytes[k / 2] >> (4 * (k % 2))) & 0xf,
-                            ))
+                            let nibble = (field_bytes[k / 2] >> (4 * (k % 2))) & 0xf;
+                            KoalaBear::from_i32(i32::from(nibble) - offset)
                         })
                         .collect()
                 };
-                let (x, y, dxy) = (nibbles(0), nibbles(1), nibbles(2));
+                let balanced = i32::from(BALANCED_OFFSET);
+                let (x, y, dxy) = (nibbles(0, balanced), nibbles(1, 0), nibbles(2, balanced));
                 for (phase, base, constant) in [
                     (PHASE_T, PERIODIC_TABLE_P_BASE, &dxy),
                     (PHASE_X_IN, PERIODIC_TABLE_P_BASE, &y),
