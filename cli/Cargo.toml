@@ -1,0 +1,38 @@
+[package]
+name = "solana-ed25519-pokos-cli"
+description = "Command line tool that proves knowledge of an Ed25519 seed and submits the proof to the POKOS program"
+publish = false
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+license = { workspace = true }
+
+[[bin]]
+name = "solana-ed25519-pokos"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+ed25519-pokos = { path = "../prover", version = "0.1.0" }
+hex = { workspace = true }
+solana-commitment-config = { workspace = true }
+solana-ed25519-pokos-interface = { workspace = true, features = ["std"] }
+solana-ed25519-pokos-verifier = { workspace = true }
+solana-hash = { workspace = true }
+solana-instruction = { workspace = true }
+solana-instruction-error = { workspace = true }
+solana-keypair = { workspace = true }
+solana-message = { workspace = true }
+solana-pubkey = { workspace = true }
+solana-rpc-client = { workspace = true }
+solana-rpc-client-api = { workspace = true }
+solana-signer = { workspace = true }
+solana-system-interface = { workspace = true }
+solana-transaction = { workspace = true }
+solana-transaction-error = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
+
+[lints]
+workspace = true

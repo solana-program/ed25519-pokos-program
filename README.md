@@ -15,6 +15,7 @@ layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-p
 | `interface/` | Instructions, account state, errors, and client-side instruction builders. |
 | `verifier/` | The staged verifier: the FRI opening and the AIR check, cut into steps. |
 | `program/` | The on-chain processor, and the Mollusk tests that run it on SBF. |
+| `cli/` | `solana-ed25519-pokos`: proves a seed and submits the proof to the program. |
 
 ## Life of a proof
 
@@ -35,6 +36,23 @@ layout follows [zk-elgamal-proof](https://github.com/solana-program/zk-elgamal-p
 In total that is about 28 transactions: the one that creates the buffer, 26 that upload
 and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
 transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
+
+## Command line tool and demo
+
+`solana-ed25519-pokos` (the `cli/` crate) runs the whole life of a proof against a cluster.
+The seed is read from a file (`--keypair`, a `solana-keygen` file, or `--seed-file`, 64 hex
+characters), never from an argument.  Transactions are v1 (4096 bytes), so the cluster must
+have SIMD-0296 active.
+
+```
+solana-ed25519-pokos prove --keypair key.json --context <64 hex> --out proof.bin
+solana-ed25519-pokos submit --proof proof.bin --payer payer.json -u <url>   # or --keypair, to prove first
+solana-ed25519-pokos status <context-state> --public-key <pk> --context <64 hex> -u <url>
+solana-ed25519-pokos close-context <context-state> --payer payer.json -u <url>
+```
+
+`scripts/demo.sh` does all of this on a local validator: it builds the program, starts the
+validator, makes a key, proves, submits, checks the receipt and closes it.
 
 ## How the verification is cut up
 
