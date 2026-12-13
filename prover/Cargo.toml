@@ -10,6 +10,7 @@ homepage = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+ed25519-pokos-air = { workspace = true }
 num-bigint = { workspace = true }
 p3-air = { workspace = true }
 p3-challenger = { workspace = true }
@@ -28,6 +29,9 @@ sha2 = { workspace = true, features = ["zeroize"] }
 solana-ed25519 = { workspace = true }
 wincode = { workspace = true, features = ["std"] }
 zeroize = { workspace = true }
+
+[dev-dependencies]
+curve25519-dalek = "5.1"
 
 [lints]
 workspace = true

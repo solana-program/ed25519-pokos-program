@@ -8,7 +8,7 @@ on:
 
 env:
   SBPF_PROGRAM_PACKAGES: "['program']"
-  RUST_PACKAGES: "['interface', 'prover', 'verifier', 'program']"
+  RUST_PACKAGES: "['air', 'interface', 'prover', 'verifier', 'program']"
   NO_STD_ALLOC_PACKAGES: "['interface']"
 
 jobs:

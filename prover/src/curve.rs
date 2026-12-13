@@ -13,17 +13,29 @@ use zeroize::Zeroizing;
 
 use num_bigint::BigUint;
 
-/// Number of bits in an element of the Ed25519 base field.
-pub(crate) const FIELD_BITS: usize = 255;
+pub(crate) use ed25519_pokos_air::{FIELD_BITS, WINDOW_BITS, WINDOW_COUNT};
 
-/// Number of scalar bits a window consumes.
-pub(crate) const WINDOW_BITS: usize = 4;
+/// Number of magnitudes of a signed window digit, which run from `0` to `8`.  The table holds
+/// the multiple of the window's base for each.
+pub(crate) const TABLE_MAGNITUDES: usize = (1 << (WINDOW_BITS - 1)) + 1;
 
-/// Number of windows in the 256-bit scalar.
-pub(crate) const WINDOW_COUNT: usize = 256 / WINDOW_BITS;
-
-/// Number of table points per window: one per value of the window's bits.
-pub(crate) const WINDOW_ENTRIES: usize = 1 << WINDOW_BITS;
+/// The balanced digits of a field element, least significant first, in `[-7, 8]`.
+///
+/// They stand for the integer `value`, not for its residue: `Σ digit_n · 16^n = value`.  The
+/// constants of a table point that the sign of a window digit negates take these digits, so
+/// that the negated product is the product with the negated digits and each coefficient of
+/// the product stays in a range that is small and symmetric.
+pub(crate) fn balanced_digits(value: &BigUint) -> [i8; FIELD_BITS.div_ceil(4)] {
+    let mut carry = 0_i8;
+    core::array::from_fn(|nibble| {
+        let digit = (0..4).fold(0_i8, |digit, bit| {
+            digit | i8::from(value.bit((4 * nibble + bit) as u64)) << bit
+        }) + carry;
+        carry = i8::from(digit > 8);
+        // The top nibble is at most 7, so the last digit never wraps.
+        digit - 16 * carry
+    })
+}
 
 /// The base field modulus `2²⁵⁵ − 19`.
 pub(crate) fn modulus() -> &'static BigUint {
@@ -134,42 +146,49 @@ pub(crate) struct TableEntry {
     pub(crate) dxy: BigUint,
 }
 
-/// The multiple of `16^window · B` that the table holds for a window whose bits are `raw`.
-///
-/// Ed25519 clamps the scalar before use: it clears the three lowest bits and bit 255, and
-/// sets bit 254.  Folding that into the table lets the AIR feed it the hash output as is.
-pub(crate) fn clamped_digit(window: usize, raw: usize) -> usize {
-    match window {
-        0 => raw & 0b1000,
-        w if w == WINDOW_COUNT - 1 => (raw & 0b0111) | 0b0100,
-        _ => raw,
-    }
-}
-
-/// The fixed-base table: entry `[window][raw]` is `clamped_digit(window, raw) · 16^window · B`.
+/// The fixed-base table: entry `[window][magnitude]` is `magnitude · 16^window · B`, for the
+/// magnitudes `0` to `8` of a signed digit.
 pub(crate) fn base_table() -> &'static [Vec<TableEntry>] {
     static TABLE: LazyLock<Vec<Vec<TableEntry>>> = LazyLock::new(|| {
         let mut table = Vec::with_capacity(WINDOW_COUNT);
         let mut window_base = AffinePoint::base();
-        for window in 0..WINDOW_COUNT {
+        for _ in 0..WINDOW_COUNT {
             let mut multiples = vec![AffinePoint::identity()];
-            for digit in 1..WINDOW_ENTRIES {
-                multiples.push(multiples[digit - 1].add(&window_base));
+            for magnitude in 1..TABLE_MAGNITUDES {
+                multiples.push(multiples[magnitude - 1].add(&window_base));
             }
-            table.push(
-                (0..WINDOW_ENTRIES)
-                    .map(|raw| {
-                        let point = multiples[clamped_digit(window, raw)].clone();
-                        let dxy = mul(curve_d(), &mul(&point.x, &point.y));
-                        TableEntry { point, dxy }
-                    })
-                    .collect(),
-            );
-            window_base = multiples[WINDOW_ENTRIES - 1].add(&window_base);
+            window_base = multiples[TABLE_MAGNITUDES - 1].add(&multiples[TABLE_MAGNITUDES - 1]);
+            table.push(multiples.into_iter().map(TableEntry::of).collect());
         }
         table
     });
     &TABLE
+}
+
+impl TableEntry {
+    fn of(point: AffinePoint) -> Self {
+        let dxy = mul(curve_d(), &mul(&point.x, &point.y));
+        Self { point, dxy }
+    }
+
+    /// The entry of the negated point: `-(x, y) = (-x, y)`, whose constant `d·x·y` is negated
+    /// as well.
+    pub(crate) fn negated(&self) -> Self {
+        let negate = |value: &BigUint| {
+            if value.bits() == 0 {
+                BigUint::ZERO
+            } else {
+                modulus() - value
+            }
+        };
+        Self {
+            point: AffinePoint {
+                x: negate(&self.point.x),
+                y: self.point.y.clone(),
+            },
+            dxy: negate(&self.dxy),
+        }
+    }
 }
 
 /// The scalar windows of a key-expansion digest, least significant first, before clamping.
@@ -186,13 +205,74 @@ pub(crate) fn scalar_windows(digest: &[u8; 32]) -> Zeroizing<[usize; WINDOW_COUN
     windows
 }
 
+/// One window of the scalar as the AIR walks it: the clamped window as a signed digit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SignedWindow {
+    /// The nibble of the hash, before clamping.
+    pub(crate) raw: usize,
+    /// The magnitude of the signed digit, from `0` to `8`.
+    pub(crate) magnitude: usize,
+    /// Whether the digit is negative.
+    pub(crate) negative: bool,
+    /// The carry the recoding takes from the window below.
+    pub(crate) carry_in: bool,
+    /// The carry the recoding hands to the window above.
+    pub(crate) carry_out: bool,
+}
+
+/// Ed25519 clamps the scalar before use: it clears the three lowest bits and bit 255, and
+/// sets bit 254.  As a window of the scalar, that clears the three lowest bits of the first
+/// window and keeps the two lowest bits of the last while setting its bit 2 and clearing its
+/// bit 3.
+fn clamp(window: usize, raw: usize) -> usize {
+    match window {
+        0 => raw & 0b1000,
+        w if w == WINDOW_COUNT - 1 => (raw & 0b0011) | 0b0100,
+        _ => raw,
+    }
+}
+
+/// Recodes the clamped scalar of a key-expansion digest into signed digits.
+///
+/// Window `i` is `u_i = d_i + 16·carry_out_i − carry_in_i`, with `d_i` in `[-8, 8]`, and the
+/// carry out of a window is the carry in of the next.  Then `Σ u_i·16^i = Σ d_i·16^i`.
+pub(crate) fn signed_windows(digest: &[u8; 32]) -> [SignedWindow; WINDOW_COUNT] {
+    let raw = scalar_windows(digest);
+    let mut carry = false;
+    core::array::from_fn(|window| {
+        let carry_in = carry;
+        let sum = clamp(window, raw[window]) + usize::from(carry_in);
+        // The last window never carries: its clamped value is at most 7.
+        let carry_out = sum >= TABLE_MAGNITUDES - 1 && window + 1 < WINDOW_COUNT;
+        carry = carry_out;
+        let digit = sum as i64 - if carry_out { 16 } else { 0 };
+        SignedWindow {
+            raw: raw[window],
+            magnitude: digit.unsigned_abs() as usize,
+            negative: digit < 0,
+            carry_in,
+            carry_out,
+        }
+    })
+}
+
+/// The table entry that a window adds: the point of its magnitude, negated for a negative digit.
+pub(crate) fn window_entry(window: usize, digit: &SignedWindow) -> TableEntry {
+    let entry = &base_table()[window][digit.magnitude];
+    if digit.negative {
+        entry.negated()
+    } else {
+        entry.clone()
+    }
+}
+
 /// The Ed25519 public key for the first half of a key-expansion digest: the clamped scalar
 /// times the base point, computed the way the AIR does.
 #[cfg(test)]
 pub(crate) fn public_key_from_digest(digest: &[u8; 32]) -> [u8; 32] {
     let mut point = AffinePoint::identity();
-    for (window, raw) in scalar_windows(digest).iter().copied().enumerate() {
-        point = point.add(&base_table()[window][raw].point);
+    for (window, digit) in signed_windows(digest).iter().enumerate() {
+        point = point.add(&window_entry(window, digit).point);
     }
     point.compress()
 }
@@ -212,6 +292,92 @@ mod tests {
 
         assert_eq!(lhs, rhs);
         assert!(!base.x.bit(0));
+    }
+
+    /// The compressed Edwards encoding of a point: `y` little-endian, with the parity of `x`
+    /// on top.
+    fn compress(point: &AffinePoint) -> [u8; 32] {
+        let mut bytes = [0; 32];
+        let y = point.y.to_bytes_le();
+        bytes[..y.len()].copy_from_slice(&y);
+        bytes[31] |= u8::from(point.x.bit(0)) << 7;
+        bytes
+    }
+
+    /// Every entry of the table is `magnitude · 16^window · B`, by an independent
+    /// implementation of the curve.
+    #[test]
+    fn base_table_matches_an_independent_implementation() {
+        use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, scalar::Scalar};
+
+        let mut window_base = ED25519_BASEPOINT_POINT;
+        for entries in base_table() {
+            assert_eq!(entries.len(), TABLE_MAGNITUDES);
+            for (magnitude, entry) in entries.iter().enumerate() {
+                let expected = window_base * Scalar::from(magnitude as u64);
+                assert_eq!(compress(&entry.point), expected.compress().to_bytes());
+                let (x, y) = (&entry.point.x, &entry.point.y);
+                assert_eq!(entry.dxy, mul(curve_d(), &mul(x, y)));
+            }
+            window_base *= Scalar::from(16_u64);
+        }
+    }
+
+    #[test]
+    fn signed_windows_add_up_to_the_clamped_scalar() {
+        use num_bigint::BigInt;
+
+        let digests = (0..300_u32)
+            .map(|i| {
+                let hash = Sha512::digest(i.to_le_bytes());
+                <[u8; 32]>::try_from(&hash[..32]).unwrap()
+            })
+            .chain([[0; 32], [0xff; 32], [0x77; 32], [0x88; 32]]);
+        let (mut negative, mut eight, mut carried) = (false, false, false);
+        for digest in digests {
+            let mut clamped = digest;
+            clamped[0] &= 248;
+            clamped[31] = (clamped[31] & 127) | 64;
+            let scalar = BigInt::from(BigUint::from_bytes_le(&clamped));
+
+            let windows = signed_windows(&digest);
+            let sum = windows
+                .iter()
+                .enumerate()
+                .fold(BigInt::ZERO, |sum, (i, w)| {
+                    let digit = BigInt::from(w.magnitude) * if w.negative { -1 } else { 1 };
+                    sum + (digit << (WINDOW_BITS * i))
+                });
+            assert_eq!(sum, scalar);
+            for (i, w) in windows.iter().enumerate() {
+                assert!(w.magnitude < TABLE_MAGNITUDES);
+                assert_eq!(w.carry_in, i > 0 && windows[i - 1].carry_out);
+                (negative, eight, carried) = (
+                    negative || w.negative,
+                    eight || w.magnitude == 8,
+                    carried || w.carry_out,
+                );
+            }
+            assert!(!windows[0].carry_in && !windows[WINDOW_COUNT - 1].carry_out);
+            assert!(!windows[WINDOW_COUNT - 1].negative);
+        }
+        assert!(negative && eight && carried, "the sample misses a case");
+    }
+
+    #[test]
+    fn balanced_digits_stand_for_the_value() {
+        let top = (BigUint::from(1_u8) << 255) - BigUint::from(1_u8);
+        for value in [BigUint::ZERO, top, modulus() - BigUint::from(1_u8)] {
+            let digits = balanced_digits(&value);
+            assert!(digits.iter().all(|d| (-7..=8).contains(d)));
+            let sum = digits
+                .iter()
+                .enumerate()
+                .fold(num_bigint::BigInt::ZERO, |sum, (i, &d)| {
+                    sum + (num_bigint::BigInt::from(d) << (4 * i))
+                });
+            assert_eq!(sum, num_bigint::BigInt::from(value));
+        }
     }
 
     #[test]

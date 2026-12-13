@@ -18,11 +18,9 @@ mod security;
 pub(crate) type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
 type FieldHash = SerializingHasher<ByteHash>;
-/// Byte length of a Merkle digest.
-pub(crate) const DIGEST_BYTES: usize = 32;
+pub(crate) use ed25519_pokos_air::settings::DIGEST_BYTES;
+use ed25519_pokos_air::settings::{self, MERKLE_SALT_ELEMS, NUM_RANDOM_CODEWORDS};
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, DIGEST_BYTES>;
-/// Field elements of random salt per Merkle leaf: 5 * 31 bits keeps leaves hiding at 128 bits.
-const MERKLE_SALT_ELEMS: usize = 5;
 type ValMmcs = MerkleTreeHidingMmcs<
     Val,
     u8,
@@ -38,18 +36,11 @@ type ChallengeMmcs = ExtensionMmcs<Val, Challenge, ValMmcs>;
 type Challenger = SerializingChallenger32<Val, HashChallenger<u8, ByteHash, DIGEST_BYTES>>;
 type Dft = Radix2DitParallel<Val>;
 type Pcs = HidingFriPcs<Val, Dft, ValMmcs, ChallengeMmcs, StdRng>;
-/// Random codewords appended to every committed private matrix. Hiding FRI needs at least
-/// one per extension-field coordinate to mask the batched opening.
-const NUM_RANDOM_CODEWORDS: usize = 4;
 const MIN_VERIFIER_LOG_FINAL_POLY_LEN: usize = 4;
 const MIN_VERIFIER_LOG_BLOWUP: usize = 3;
 const MIN_VERIFIER_NUM_QUERIES: usize = 2;
 const MIN_VERIFIER_COMMIT_POW_BITS: usize = 1;
 const MIN_VERIFIER_QUERY_POW_BITS: usize = 1;
-/// Most proof-of-work bits the default settings spend at any one grinding site.  Grinding
-/// is a search the prover repeats for every proof, so the defaults keep it cheap and reach
-/// their security level with queries instead.
-const MAX_DEFAULT_GRINDING_BITS: usize = 12;
 
 /// Concrete Plonky3 STARK configuration used by this crate.
 pub(crate) type SeedChainStarkConfig = StarkConfig<Pcs, Challenge, Challenger>;
@@ -62,11 +53,8 @@ pub(crate) type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 /// Both prover and verifier must use identical settings.  A proof does not carry them:
 /// they are fixed by the protocol, and a proof made under other settings does not verify.
 ///
-/// The defaults reach 100 bits of conjectured security under Plonky3's estimator with 9
-/// queries, at the smallest blowup that allows so few: `2^10`, which needs about 6 GB at
-/// peak.  A `2^12` blowup saves one more query for four times the memory.  No grinding
-/// site asks for more than [`MAX_DEFAULT_GRINDING_BITS`] bits of work.  They are not an
-/// audited policy.
+/// The defaults are those of [`ed25519_pokos_air::settings`], which the on-chain verifier
+/// reads as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProofSettings {
     /// Log2 of FRI blowup factor.
@@ -95,15 +83,15 @@ pub(crate) struct ProofSettings {
 impl Default for ProofSettings {
     fn default() -> Self {
         Self {
-            log_blowup: 10,
-            log_final_poly_len: 6,
-            max_log_arity: 4,
-            num_queries: 9,
-            commit_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
-            query_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
-            batch_proof_of_work_bits: MAX_DEFAULT_GRINDING_BITS,
-            merkle_cap_height: 0,
-            rng_seed: 1,
+            log_blowup: settings::LOG_BLOWUP,
+            log_final_poly_len: settings::LOG_FINAL_POLY_LEN,
+            max_log_arity: settings::MAX_LOG_ARITY,
+            num_queries: settings::NUM_QUERIES,
+            commit_proof_of_work_bits: settings::COMMIT_POW_BITS,
+            query_proof_of_work_bits: settings::QUERY_POW_BITS,
+            batch_proof_of_work_bits: settings::BATCH_POW_BITS,
+            merkle_cap_height: settings::MERKLE_CAP_HEIGHT,
+            rng_seed: settings::RNG_SEED,
         }
     }
 }

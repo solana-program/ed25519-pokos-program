@@ -16,19 +16,12 @@
 
 use zeroize::Zeroizing;
 
-use crate::{ED25519_SEED_LEN, Seed};
+pub(crate) use ed25519_pokos_air::{BLOCK_WORDS, PAYLOAD_WORDS, SEGMENT_COUNT};
 
-/// Number of SHA-512 segments in the seed chain (commit, expand).
-pub(crate) const SEGMENT_COUNT: usize = 2;
+use crate::{ED25519_SEED_LEN, Seed};
 
 /// Byte length of one SHA-512 block.
 pub(crate) const BLOCK_LEN: usize = 128;
-
-/// Number of 64-bit words in one SHA-512 block.
-pub(crate) const BLOCK_WORDS: usize = BLOCK_LEN / 8;
-
-/// Number of 64-bit words of the 32-byte seed, the private payload of a block.
-pub(crate) const PAYLOAD_WORDS: usize = ED25519_SEED_LEN / 8;
 
 /// Byte length of the domain label that opens the commit message.
 const DOMAIN_LEN: usize = 32;
