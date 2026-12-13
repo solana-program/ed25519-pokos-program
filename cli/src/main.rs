@@ -52,7 +52,7 @@ struct Cli {
 #[command(next_help_heading = "Payer")]
 struct PayerArgs {
     /// Keypair file that pays the fees and the deposits, and is the authority of the proof
-    /// buffer and of the context state. Default: ~/.config/solana/id.json.
+    /// buffer and of the context state. Default: the default keypair of the Solana CLI.
     #[arg(long)]
     payer: Option<PathBuf>,
 }
