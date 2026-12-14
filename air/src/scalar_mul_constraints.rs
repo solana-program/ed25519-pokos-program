@@ -435,8 +435,10 @@ fn eval_registers<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
 /// `u_i = d_i + 16·c_out_i − c_in_i` for the clamped window `u_i`, with `c_in` of a window the
 /// `c_out` of the one below it and `c_in = 0` at the bottom, and `c_out = 0` at the top.  The
 /// sum `Σ u_i·16^i` then equals `Σ d_i·16^i`, whatever the carries are, which is all the
-/// scalar multiplication needs; the carries need only be bits, which every column of the
-/// selection block is.
+/// scalar multiplication needs.  The carries need to be bits, which every column of the
+/// selection block is, and the two ends need to be pinned: `c_in = 0` at the bottom and
+/// `c_out = 0` at the top, since a carry that enters or leaves the scalar there would make
+/// `Σ u_i·16^i` differ from `Σ d_i·16^i`.
 #[inline(never)]
 fn eval_table_selection<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB) {
     let main = builder.main();
