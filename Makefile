@@ -48,6 +48,17 @@ check-no-std-alloc-%:
 		-Zbuild-std=alloc,core \
 		$(ARGS)
 
+# The dependencies of the air crate do not build for bpfel-unknown-none, which has no atomics, so
+# its no_std check runs on a bare-metal target that has them.
+NO_STD_ATOMICS_TARGET = thumbv7em-none-eabihf
+
+check-no-std-atomics-%:
+	cargo $(nightly) check \
+		--target $(NO_STD_ATOMICS_TARGET) \
+		--manifest-path $(call make-path,$*)/Cargo.toml \
+		-Zbuild-std=alloc,core \
+		$(ARGS)
+
 build-doc-%:
 	RUSTDOCFLAGS="-D warnings" cargo $(nightly) doc --all-features --no-deps --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
 
@@ -69,4 +80,4 @@ format-rust:
 
 # Everything the workflow runs, for one package after the other.
 ci: $(foreach p,$(PACKAGES),format-check-$(p) clippy-$(p) build-doc-$(p) powerset-$(p)) \
-	build-sbf-program $(foreach p,$(PACKAGES),test-$(p))
+	check-no-std-atomics-air build-sbf-program $(foreach p,$(PACKAGES),test-$(p))
