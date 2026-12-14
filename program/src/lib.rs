@@ -212,6 +212,22 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
     let statement = header.statement;
     let written = header.written();
     let is_last = step + 1 == VERIFY_STEPS;
+    // The last step records the receipt, so its accounts are checked before the costly work.
+    let context_state = if is_last {
+        let [state, authority, ..] = rest else {
+            return Err(ProgramError::NotEnoughAccountKeys);
+        };
+        check_owner(state, program_id)?;
+        check_writable(state)?;
+        let state_data = state.try_borrow()?;
+        if state_data.len() != ProofContextState::LEN || state_data.iter().any(|&b| b != 0) {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        drop(state_data);
+        Some((state, authority))
+    } else {
+        None
+    };
     // The steps from `CLAIMS_STEPS` on read the openings, which come last.
     if usize::from(step) >= staged::CLAIMS_STEPS {
         if written != header.proof_len() {
@@ -239,15 +255,10 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
     }
     header.status = BufferStatus::Verified as u8;
 
-    let [state, authority, ..] = rest else {
+    let Some((state, authority)) = context_state else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    check_owner(state, program_id)?;
-    check_writable(state)?;
     let mut state_data = state.try_borrow_mut()?;
-    if state_data.len() != ProofContextState::LEN || state_data.iter().any(|&b| b != 0) {
-        return Err(ProgramError::InvalidAccountData);
-    }
     state_data.copy_from_slice(bytemuck::bytes_of(&ProofContextState::new(
         *authority.address(),
         statement,
