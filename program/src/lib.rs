@@ -219,6 +219,8 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
         };
         check_owner(state, program_id)?;
         check_writable(state)?;
+        // The authority that may close the receipt must consent to being named.
+        check_signer(authority)?;
         let state_data = state.try_borrow()?;
         if state_data.len() != ProofContextState::LEN || state_data.iter().any(|&b| b != 0) {
             return Err(ProgramError::InvalidAccountData);
