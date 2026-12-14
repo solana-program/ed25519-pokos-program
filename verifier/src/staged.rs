@@ -9,8 +9,9 @@
 //! | next `1 + 8` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
 //! | next `3` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
 //! | next `QUERY_STEPS` | for five queries each: reduce the opened rows, fold, and compare with the final polynomial |
-//! | next `3` | verify the Merkle multi-proof of one input commitment |
+//! | next `2` | verify the Merkle multi-proof of the second and the third input commitment |
 //! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
+//! | last | verify the Merkle multi-proof of the first input commitment |
 //!
 //! The units up to the AIR constraints read the head and the tail of the proof, which are its
 //! first bytes in the upload layout, and nothing else, so a client can run them while it
@@ -94,13 +95,14 @@ const OPENING_FIRST: usize = AIR_FIRST + AIR_STEPS;
 /// and work cost, so the cheap neighbours share a step and the others have one to
 /// themselves.  No step mixes units that read the claims alone with units that read the
 /// openings.  The tests run every step under the limit.
-const UNITS_PER_STEP: [usize; 15] = [
+const UNITS_PER_STEP: [usize; 14] = [
     // The transcript, then the weights of the periodic columns together with the last of it.
     1, 1, 2, //
     2, 2, // the points of the table
     1, 1, 1, 1, // the AIR constraints
-    // The openings: the queries, the Merkle checks of the input commitments and of the rounds.
-    1, 1, 1, 1, 2, 1,
+    // The openings: the queries, the Merkle checks of the input commitments and of the
+    // rounds, the first input commitment last.
+    1, 1, 1, 2, 2,
 ];
 
 const fn total(sizes: &[usize]) -> usize {
@@ -352,8 +354,11 @@ impl Opening {
                     first..(first + QUERIES_PER_STEP).min(NUM_QUERIES),
                 ))
             }
-            i if i < INPUTS => Some(Self::InputBatch(i - QUERY_STEPS)),
-            i if i < INPUTS + ROUNDS => Some(Self::Round(i - INPUTS)),
+            // The first input commitment is the cheapest to check, so it comes last, where it
+            // shares a step with the last round.
+            i if i < INPUTS - 1 => Some(Self::InputBatch(i - QUERY_STEPS + 1)),
+            i if i < INPUTS - 1 + ROUNDS => Some(Self::Round(i - (INPUTS - 1))),
+            i if i == INPUTS - 1 + ROUNDS => Some(Self::InputBatch(0)),
             _ => None,
         }
     }

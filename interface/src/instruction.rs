@@ -37,7 +37,7 @@ use wincode::{SchemaRead, SchemaWrite};
 use crate::proof_data::Ed25519PokosStatement;
 
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
-pub const VERIFY_STEPS: u16 = 15;
+pub const VERIFY_STEPS: u16 = 14;
 
 /// The last verification step, which records the receipt.
 pub const LAST_STEP: u16 = VERIFY_STEPS - 1;
