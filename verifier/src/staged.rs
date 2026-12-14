@@ -8,7 +8,7 @@
 //! | first `3` | check the shape of the proof and replay the Fiat-Shamir transcript, which saves its challenges |
 //! | next `1 + 8` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
 //! | next `3` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
-//! | next `QUERY_STEPS` | for two queries each: reduce the opened rows, fold, and compare with the final polynomial |
+//! | next `QUERY_STEPS` | for five queries each: reduce the opened rows, fold, and compare with the final polynomial |
 //! | next `3` | verify the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
 //!
@@ -58,8 +58,9 @@ use crate::scratch::{
 pub const NUM_QUERIES: usize = settings::NUM_QUERIES;
 /// The steps that replay the transcript: of the STARK, of the commitment scheme and of FRI.
 pub const PLAN_STEPS: usize = 3;
-/// The queries that one step takes: its fixed cost is shared, and two fit in the budget.
-const QUERIES_PER_STEP: usize = 2;
+/// The queries that one step takes: its fixed cost, and that of reducing their rows, is
+/// shared, and five fit in the budget.
+const QUERIES_PER_STEP: usize = 5;
 /// The steps that check the queries' arithmetic.
 pub const QUERY_STEPS: usize = NUM_QUERIES.div_ceil(QUERIES_PER_STEP);
 /// The points of the table that one unit evaluates.
@@ -93,13 +94,13 @@ const OPENING_FIRST: usize = AIR_FIRST + AIR_STEPS;
 /// and work cost, so the cheap neighbours share a step and the others have one to
 /// themselves.  No step mixes units that read the claims alone with units that read the
 /// openings.  The tests run every step under the limit.
-const UNITS_PER_STEP: [usize; 17] = [
+const UNITS_PER_STEP: [usize; 15] = [
     // The transcript, then the weights of the periodic columns together with the last of it.
     1, 1, 2, //
     2, 2, // the points of the table
     1, 1, 1, 1, // the AIR constraints
     // The openings: the queries, the Merkle checks of the input commitments and of the rounds.
-    1, 1, 1, 1, 2, 1, 2, 1,
+    1, 1, 1, 1, 2, 1,
 ];
 
 const fn total(sizes: &[usize]) -> usize {
@@ -508,35 +509,37 @@ fn queries(
         return Err(Error::Malformed);
     }
 
-    for query in queries {
-        // The openings of this query alone.  Their proofs are not read, as no check runs.
-        let own_openings: Vec<BatchMultiOpening<Val, ValMmcs>> = fri
-            .input_openings
-            .iter()
-            .map(|batch| BatchMultiOpening {
-                opened_values: vec![batch.opened_values[query].clone()],
-                opening_proof: (
-                    Vec::new(),
-                    PrunedMerklePaths {
-                        sibling_hashes: Vec::new(),
-                    },
-                ),
-            })
-            .collect();
-        let index = plan.indices[query];
-        let reduced = open_inputs(
-            &params,
-            schedule.log_global_max_height,
-            &[index],
-            &own_openings,
-            plan.alpha,
-            &mmcs,
-            &claims,
-        )
-        .map_err(|_| Error::Rejected)?
-        .pop()
-        .ok_or(Error::Rejected)?;
+    // The openings of these queries alone, reduced in one call: the call has a fixed cost,
+    // which the queries of the step share.  Their proofs are not read, as no check runs.
+    let indices: Vec<usize> = queries.clone().map(|query| plan.indices[query]).collect();
+    let own_openings: Vec<BatchMultiOpening<Val, ValMmcs>> = fri
+        .input_openings
+        .iter()
+        .map(|batch| BatchMultiOpening {
+            opened_values: batch.opened_values[queries.clone()].to_vec(),
+            opening_proof: (
+                Vec::new(),
+                PrunedMerklePaths {
+                    sibling_hashes: Vec::new(),
+                },
+            ),
+        })
+        .collect();
+    let reduced_rows = open_inputs(
+        &params,
+        schedule.log_global_max_height,
+        &indices,
+        &own_openings,
+        plan.alpha,
+        &mmcs,
+        &claims,
+    )
+    .map_err(|_| Error::Rejected)?;
+    if reduced_rows.len() != indices.len() {
+        return Err(Error::Rejected);
+    }
 
+    for ((query, index), reduced) in queries.zip(indices).zip(reduced_rows) {
         let folding: Folding = TwoAdicFriFolding(core::marker::PhantomData);
         let mut domain_index = index >> extra_query_index_bits(&folding);
         let mut group_indices = vec![Vec::new(); ROUNDS];

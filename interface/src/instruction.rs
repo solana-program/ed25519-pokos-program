@@ -32,7 +32,7 @@ use alloc::vec::Vec;
 use crate::proof_data::Ed25519PokosStatement;
 
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
-pub const VERIFY_STEPS: u16 = 17;
+pub const VERIFY_STEPS: u16 = 15;
 
 /// The most compute units a transaction may use: the budget every verification step is sized
 /// for.
@@ -44,7 +44,7 @@ pub const STEP_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
 /// and fails if one needs more, so a change to the verifier must update this table.
 pub const STEP_COMPUTE_UNIT_LIMITS: [u32; VERIFY_STEPS as usize] = [
     380_000, 1_160_000, 1_160_000, 1_350_000, 1_350_000, 1_230_000, 1_260_000, 1_190_000, 660_000,
-    1_300_000, 1_300_000, 1_300_000, 1_300_000, 1_150_000, 1_310_000, 1_220_000, 350_000,
+    1_300_000, 1_160_000, 380_000, 1_310_000, 1_230_000, 360_000,
 ];
 
 /// The compute unit limit that `step` requests.
