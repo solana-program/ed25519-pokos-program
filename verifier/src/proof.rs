@@ -25,7 +25,7 @@ use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues, Proof};
 use wincode::SchemaRead;
 
-use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig, Val};
+use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig, Val, ValMmcs};
 
 /// Largest encoded proof the verifier decodes.
 pub const MAX_PROOF_BYTES: usize = 1 << 20;
@@ -301,30 +301,8 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
         .map(|(batch, span)| {
             let wire = &bytes[span.clone()];
             Some(match need {
-                Need::All => {
-                    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
-                    BatchMultiOpening {
-                        opened_values: try_map3(&opening.opened_values, val_from_wire)?,
-                        opening_proof: (
-                            try_map3(&opening.salts, val_from_wire)?,
-                            PrunedMerklePaths {
-                                sibling_hashes: opening.siblings,
-                            },
-                        ),
-                    }
-                }
-                Need::InputBatch(wanted) if wanted == batch => {
-                    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
-                    BatchMultiOpening {
-                        opened_values: try_map3(&opening.opened_values, val_from_wire)?,
-                        opening_proof: (
-                            try_map3(&opening.salts, val_from_wire)?,
-                            PrunedMerklePaths {
-                                sibling_hashes: opening.siblings,
-                            },
-                        ),
-                    }
-                }
+                Need::All => full_input_opening(wire)?,
+                Need::InputBatch(wanted) if wanted == batch => full_input_opening(wire)?,
                 Need::Queries { first, end } => {
                     let rows: WireInputRows = wincode::deserialize(wire).ok()?;
                     BatchMultiOpening {
@@ -401,6 +379,20 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
         ),
         degree_bits: usize::from(tail.degree_bits),
         ood_pow_witness: val_from_wire(&tail.ood_pow_witness)?,
+    })
+}
+
+/// The whole opening of one input commitment, decoded from its wire form.
+fn full_input_opening(wire: &[u8]) -> Option<BatchMultiOpening<Val, ValMmcs>> {
+    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
+    Some(BatchMultiOpening {
+        opened_values: try_map3(&opening.opened_values, val_from_wire)?,
+        opening_proof: (
+            try_map3(&opening.salts, val_from_wire)?,
+            PrunedMerklePaths {
+                sibling_hashes: opening.siblings,
+            },
+        ),
     })
 }
 
