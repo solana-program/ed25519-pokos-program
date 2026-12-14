@@ -147,7 +147,7 @@ pub(crate) fn build_seed_chain_trace(seed: &Seed) -> SeedChainTrace {
         .as_chunks_mut::<8>()
         .0
         .iter_mut()
-        .zip(*payload)
+        .zip(payload.iter())
     {
         *bytes = word.to_be_bytes();
     }
