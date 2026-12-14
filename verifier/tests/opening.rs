@@ -79,3 +79,27 @@ fn each_merkle_check_can_run_alone() {
         .collect();
     assert_eq!(failing, vec![1]);
 }
+
+#[test]
+fn every_length_is_two_bytes() {
+    let f = common::fixture();
+    // The proof begins with the trace commitment: a cap of one digest.
+    assert_eq!(f.proof[..2], [1, 0]);
+    assert!(decode_proof(&f.proof).is_some());
+
+    // The same length as the eight bytes of `wincode`'s default encoding.
+    let mut wide = f.proof.clone();
+    wide.splice(2..2, [0; 6]);
+    assert!(decode_proof(&wide).is_none());
+}
+
+#[test]
+fn a_length_that_does_not_match_the_items_is_rejected() {
+    let f = common::fixture();
+
+    for prefix in [[0, 0], [2, 0], [0, 1], [0xff, 0xff]] {
+        let mut tampered = f.proof.clone();
+        tampered[..2].copy_from_slice(&prefix);
+        assert!(decode_proof(&tampered).is_none(), "prefix {prefix:?}");
+    }
+}

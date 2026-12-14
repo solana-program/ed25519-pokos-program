@@ -129,9 +129,11 @@ to the crate.
 
 The proof bytes are the `wincode` encoding of the wire types in
 `stark/encoding.rs`, which spell the format out: every field element is its
-canonical little-endian `u32`, and every Merkle digest is 32 bytes.  A value
-that is not canonical is rejected, so a proof has one encoding.  The decoder
-takes at most 1 MiB and rejects trailing bytes.
+canonical little-endian `u32`, every Merkle digest is 32 bytes, and every
+vector is prefixed with its length as a little-endian `u16` (the
+`PROOF_ENCODING` of the AIR crate).  A value that is not canonical is
+rejected, so a proof has one encoding.  The decoder takes at most 1 MiB and
+rejects trailing bytes.
 
 ## Usage
 

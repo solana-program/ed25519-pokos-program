@@ -2,10 +2,12 @@
 //!
 //! A proof is encoded with `wincode`, through the wire types of this module.  They
 //! mirror the Plonky3 proof field by field, with every field element as its canonical
-//! `u32` and every digest as 32 bytes, so the format is spelled out here and does not
+//! `u32`, every digest as 32 bytes and every length as a `u16` (`PROOF_ENCODING` of the AIR
+//! crate), so the format is spelled out here and does not
 //! follow Plonky3's internal representation.  A change to the shape of a Plonky3 proof
 //! fails to compile here.
 
+use ed25519_pokos_air::settings::PROOF_ENCODING;
 use p3_field::integers::QuotientMap;
 use p3_field::{BasedVectorSpace, PrimeField32};
 use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
@@ -16,7 +18,7 @@ use wincode::{SchemaRead, SchemaWrite};
 
 use super::config::{Challenge, DIGEST_BYTES, SeedChainStarkProof, Val};
 
-/// Largest encoded proof the verifier decodes, about fifteen times a default proof.
+/// Largest encoded proof the verifier decodes, about sixteen times a default proof.
 ///
 /// Decoding allocates what the bytes ask for, so the limit keeps untrusted input from
 /// asking for much.
@@ -96,7 +98,7 @@ pub(crate) fn serialize_seed_chain_proof(
     proof: &SeedChainStarkProof,
 ) -> Result<Vec<u8>, EncodeError> {
     let wire = to_wire(proof).ok_or(EncodeError::UnexpectedShape)?;
-    let bytes = wincode::serialize(&wire).map_err(EncodeError::Wincode)?;
+    let bytes = wincode::config::serialize(&wire, PROOF_ENCODING).map_err(EncodeError::Wincode)?;
     if bytes.len() > MAX_PROOF_BYTES {
         return Err(EncodeError::TooLarge);
     }
@@ -111,7 +113,7 @@ pub(crate) fn deserialize_seed_chain_proof(bytes: &[u8]) -> Option<SeedChainStar
     if bytes.len() > MAX_PROOF_BYTES {
         return None;
     }
-    from_wire(wincode::deserialize_exact(bytes).ok()?)
+    from_wire(wincode::config::deserialize_exact(bytes, PROOF_ENCODING).ok()?)
 }
 
 // ─── Proof to wire ───────────────────────────────────────────────────────────
@@ -295,9 +297,10 @@ mod tests {
     }
 
     fn reencode(bytes: &[u8], tamper: impl FnOnce(&mut WireProof)) -> Vec<u8> {
-        let mut wire: WireProof = wincode::deserialize_exact(bytes).unwrap();
+        let mut wire: WireProof =
+            wincode::config::deserialize_exact(bytes, PROOF_ENCODING).unwrap();
         tamper(&mut wire);
-        wincode::serialize(&wire).unwrap()
+        wincode::config::serialize(&wire, PROOF_ENCODING).unwrap()
     }
 
     #[test]
@@ -337,6 +340,27 @@ mod tests {
             });
             assert!(deserialize_seed_chain_proof(&tampered).is_none());
         }
+    }
+
+    #[test]
+    fn rejects_a_length_that_does_not_fit_the_prefix() {
+        let bytes = proof_bytes();
+        let mut wire: WireProof =
+            wincode::config::deserialize_exact(&bytes, PROOF_ENCODING).unwrap();
+
+        wire.final_poly = vec![[0; 4]; 1 << 16];
+        assert!(wincode::config::serialize(&wire, PROOF_ENCODING).is_err());
+    }
+
+    #[test]
+    fn rejects_the_lengths_of_the_default_encoding() {
+        let bytes = proof_bytes();
+        let wire: WireProof = wincode::config::deserialize_exact(&bytes, PROOF_ENCODING).unwrap();
+
+        // The same proof, with every length as the `u64` of `wincode`'s defaults.
+        let default = wincode::serialize(&wire).unwrap();
+        assert!(default.len() > bytes.len());
+        assert!(deserialize_seed_chain_proof(&default).is_none());
     }
 
     #[test]

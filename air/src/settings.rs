@@ -45,3 +45,17 @@ pub const MERKLE_SALT_ELEMS: usize = 5;
 /// Random codewords appended to every committed private matrix.  Hiding FRI needs at least
 /// one per extension-field coordinate to mask the batched opening.
 pub const NUM_RANDOM_CODEWORDS: usize = 4;
+
+/// The integer that prefixes every vector of an encoded proof with its length.  No vector of
+/// a proof reaches `2^16` items, and the prefix is a few percent of the proof, so it is two
+/// bytes rather than the eight of `wincode`'s default.
+pub type ProofLen = u16;
+/// The `wincode` configuration a proof is encoded under: the defaults, with lengths as a
+/// little-endian [`ProofLen`].  A proof with a longer vector does not encode.
+pub type ProofEncoding = wincode::config::Configuration<
+    true,
+    { wincode::config::DEFAULT_PREALLOCATION_SIZE_LIMIT },
+    wincode::len::FixIntLen<ProofLen>,
+>;
+/// The configuration to pass to `wincode`.
+pub const PROOF_ENCODING: ProofEncoding = ProofEncoding::new();

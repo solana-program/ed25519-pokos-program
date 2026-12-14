@@ -2,7 +2,7 @@
 
 A Solana program that verifies ed25519-pokos proofs on chain: a post-quantum proof of
 knowledge of the seed behind an Ed25519 public key.  The proof is a Plonky3 uni-stark proof
-(hiding FRI, KoalaBear with a degree-4 extension, about 65.6 KB), so the program checks it
+(hiding FRI, KoalaBear with a degree-4 extension, about 63.5 KB), so the program checks it
 over several transactions and keeps the state between them in the proof buffer account.
 
 ## Layout
@@ -31,7 +31,7 @@ over several transactions and keeps the state between them in the proof buffer a
    the buffer `Verified`.  `upload_and_verify` builds all these transactions.
 4. `CloseProofBuffer` and, later, `CloseContextState` return the lamports.
 
-In total that is about 25 transactions: the one that creates the buffer, 23 that upload
+In total that is about 24 transactions: the one that creates the buffer, 22 that upload
 and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
 transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
 
