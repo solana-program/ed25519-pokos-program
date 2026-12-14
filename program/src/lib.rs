@@ -15,7 +15,7 @@ use solana_ed25519_pokos_interface::state::{
     BufferStatus, MAX_PROOF_LEN, ProofBufferHeader, ProofContextState, SCRATCH_LEN,
     proof_buffer_len,
 };
-use solana_ed25519_pokos_verifier::staged;
+use solana_ed25519_pokos_verifier::{proof, staged};
 
 pinocchio::default_panic_handler!();
 #[cfg(any(target_os = "solana", test))]
@@ -213,8 +213,17 @@ fn verify(program_id: &Address, accounts: &mut [AccountView], step: u16) -> Prog
     let written = header.written();
     let is_last = step + 1 == VERIFY_STEPS;
     // The steps from `CLAIMS_STEPS` on read the openings, which come last.
-    if usize::from(step) >= staged::CLAIMS_STEPS && written != header.proof_len() {
-        return Err(custom(ProofError::ProofIncomplete));
+    if usize::from(step) >= staged::CLAIMS_STEPS {
+        if written != header.proof_len() {
+            return Err(custom(ProofError::ProofIncomplete));
+        }
+    } else if written < header.proof_len() {
+        // The earlier steps read the head and the tail: if they are not all uploaded yet,
+        // the proof is incomplete, not malformed.
+        let uploaded = &data[ProofBufferHeader::LEN + SCRATCH_LEN..][..written];
+        if proof::claims_len(uploaded).is_none() {
+            return Err(custom(ProofError::ProofIncomplete));
+        }
     }
 
     let (_, rest_of_buffer) = data.split_at_mut(ProofBufferHeader::LEN);
