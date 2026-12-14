@@ -9,7 +9,7 @@
 //! Nothing here is constant time.  It runs on the prover, which already holds the seed.
 
 use std::sync::LazyLock;
-use zeroize::Zeroizing;
+use zeroize::{DefaultIsZeroes, Zeroizing};
 
 use num_bigint::BigUint;
 
@@ -207,7 +207,7 @@ pub(crate) fn scalar_windows(digest: &[u8; 32]) -> Zeroizing<[usize; WINDOW_COUN
 
 /// One window of the scalar as the AIR walks it: the clamped window as a signed digit.
 // No `Debug`: a window is a piece of the secret scalar and must not reach logs or panics.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct SignedWindow {
     /// The nibble of the hash, before clamping.
     pub(crate) raw: usize,
@@ -220,6 +220,8 @@ pub(crate) struct SignedWindow {
     /// The carry the recoding hands to the window above.
     pub(crate) carry_out: bool,
 }
+
+impl DefaultIsZeroes for SignedWindow {}
 
 /// Ed25519 clamps the scalar before use: it clears the three lowest bits and bit 255, and
 /// sets bit 254.  As a window of the scalar, that clears the three lowest bits of the first
@@ -237,10 +239,10 @@ fn clamp(window: usize, raw: usize) -> usize {
 ///
 /// Window `i` is `u_i = d_i + 16·carry_out_i − carry_in_i`, with `d_i` in `[-8, 8]`, and the
 /// carry out of a window is the carry in of the next.  Then `Σ u_i·16^i = Σ d_i·16^i`.
-pub(crate) fn signed_windows(digest: &[u8; 32]) -> [SignedWindow; WINDOW_COUNT] {
+pub(crate) fn signed_windows(digest: &[u8; 32]) -> Zeroizing<[SignedWindow; WINDOW_COUNT]> {
     let raw = scalar_windows(digest);
     let mut carry = false;
-    core::array::from_fn(|window| {
+    Zeroizing::new(core::array::from_fn(|window| {
         let carry_in = carry;
         let sum = clamp(window, raw[window]) + usize::from(carry_in);
         // The last window never carries: its clamped value is at most 7.
@@ -254,7 +256,7 @@ pub(crate) fn signed_windows(digest: &[u8; 32]) -> [SignedWindow; WINDOW_COUNT] 
             carry_in,
             carry_out,
         }
-    })
+    }))
 }
 
 /// The table entry that a window adds: the point of its magnitude, negated for a negative digit.
