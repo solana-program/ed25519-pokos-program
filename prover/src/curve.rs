@@ -206,7 +206,8 @@ pub(crate) fn scalar_windows(digest: &[u8; 32]) -> Zeroizing<[usize; WINDOW_COUN
 }
 
 /// One window of the scalar as the AIR walks it: the clamped window as a signed digit.
-#[derive(Clone, Copy, Debug)]
+// No `Debug`: a window is a piece of the secret scalar and must not reach logs or panics.
+#[derive(Clone, Copy)]
 pub(crate) struct SignedWindow {
     /// The nibble of the hash, before clamping.
     pub(crate) raw: usize,
