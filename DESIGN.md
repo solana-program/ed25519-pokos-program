@@ -173,7 +173,7 @@ Initialize ──▶ WriteProof × n ──▶ Verify 0 … 16 ──▶ context
 2. **`WriteProof`** uploads the proof front to back in chunks.  A chunk must begin where the
    written part ends, so a written byte never changes.  The proof is in an upload layout: the
    head and the tail first, then the openings.
-3. **`Verify { step }`** runs for steps 0 to 16, strictly in order, one per transaction, signed
+3. **`Verify { step }`** runs for steps 0 to 14, strictly in order, one per transaction, signed
    by the authority.  Each requests its own compute budget, at most 1.4M units.  The last step
    writes the receipt, a `ProofContextState`, and marks the buffer `Verified`.
 4. **`CloseProofBuffer`** and, later, **`CloseContextState`** return the lamports.
@@ -181,7 +181,7 @@ Initialize ──▶ WriteProof × n ──▶ Verify 0 … 16 ──▶ context
 The buffer is a small state machine: `Uninitialized`, `Uploading`, `Verifying`, `Verified`.
 `Verify` must name the buffer's next step, so no step is skipped or repeated.
 
-In total a proof takes about 28 transactions: one to create the buffer, 26 that upload and
+In total a proof takes about 26 transactions: one to create the buffer, 24 that upload and
 verify, and one to close it.
 
 ### 4.3 Cutting the verification into steps
@@ -194,7 +194,7 @@ each step stays under 1.33M compute units, leaving room under the 1.4M limit:
 | 3 | Transcript replay |
 | 5 | Periodic columns at the out-of-domain point: weights, sparse columns, the base-point table |
 | 4 | The 24 sections of AIR constraints, ending with the comparison of the two sides |
-| 10 | The openings: queries, the three input batches and the two FRI rounds |
+| 7 | The openings: the queries (5 per unit, their rows reduced in one call), the three input batches and the two FRI rounds |
 
 The first three kinds need the head and the tail of the proof only, so the first 9 steps run in
 the same transactions that upload the openings.  The remaining steps need the whole proof.
@@ -267,7 +267,7 @@ each fits.  Compile-time assertions keep the plan and the verifier in agreement.
 - The context is a placeholder.  The format of the post-quantum key hash that it carries, and
   the program that consumes the receipt, are not defined here.
 - The receipt carries no slot or expiry.  Whether a consumer needs freshness is open.
-- The cost is about 28 transactions per proof.  A cheaper opening argument, or a cheaper AIR,
+- The cost is about 26 transactions per proof.  A cheaper opening argument, or a cheaper AIR,
   would reduce it.
 - The 100-bit security target is conjectured, not proven.  Whether to raise it, at the price of
   proof size, is a decision for the first deployment.

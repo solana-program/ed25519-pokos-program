@@ -23,7 +23,7 @@ over several transactions and keeps the state between them in the proof buffer a
    back: a chunk must begin where the written part ends, so a written byte never changes.
    The proof is in the upload layout (`verifier::proof::to_upload_layout` converts the
    prover's encoding): the head and the tail first, then the openings.
-3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (17), strictly in order, one per
+3. `Verify { step }` runs for `step = 0..VERIFY_STEPS` (15), strictly in order, one per
    transaction, signed by the buffer's authority.  Each requests its own compute unit limit from
    `STEP_COMPUTE_UNIT_LIMITS` (at most 1.4M, which the priority fee is paid on) and a 256 KB
    heap.  The first `CLAIMS_STEPS` (9) read the head and the tail alone, so they run in the
@@ -31,7 +31,7 @@ over several transactions and keeps the state between them in the proof buffer a
    the buffer `Verified`.  `upload_and_verify` builds all these transactions.
 4. `CloseProofBuffer` and, later, `CloseContextState` return the lamports.
 
-In total that is about 28 transactions: the one that creates the buffer, 26 that upload
+In total that is about 26 transactions: the one that creates the buffer, 24 that upload
 and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
 transactions (SIMD-0296).  `interface/src/transaction.rs` has the budget arithmetic.
 
@@ -45,8 +45,8 @@ so that each step stays under 1.33M compute units, leaving room under the 1.4M l
   compact base-point table, two of the eight multiples per unit, 5 units;
 * the AIR constraints, in 24 sections grouped by `AIR_PLAN` into 4 units, the last one also
   finishing the comparison;
-* the openings: the queries (2 per step), the three input batches and the two FRI rounds,
-  10 units.
+* the openings: the queries (5 per unit, which reduces their rows in one call), the three
+  input batches and the two FRI rounds, 7 units.
 
 The first three kinds need the head and the tail of the proof only, which is what lets them
 run while the openings are uploaded.
