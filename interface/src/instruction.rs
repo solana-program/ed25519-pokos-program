@@ -128,7 +128,7 @@ pub enum ProofInstruction {
     ///
     /// The last step also takes
     ///   2. `[writable]` The context state account to fill in.
-    ///   3. `[]` The context state authority.
+    ///   3. `[signer]` The context state authority.
     ///
     /// Data: the number of the step, which must be the buffer's next step.
     Verify { step: u16 },
@@ -291,7 +291,7 @@ mod builders {
         ];
         if let Some((state, authority)) = context_state {
             accounts.push(AccountMeta::new(*state, false));
-            accounts.push(AccountMeta::new_readonly(*authority, false));
+            accounts.push(AccountMeta::new_readonly(*authority, true));
         }
         instruction(&ProofInstruction::Verify { step }, accounts)
     }
