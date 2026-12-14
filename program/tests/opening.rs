@@ -342,7 +342,7 @@ fn a_step_cannot_run_before_the_head_and_the_tail_are_there() {
     mollusk.process_and_validate_instruction(
         &verify(&buffer, &authority, 0, None),
         &accounts,
-        &[custom(ProofError::MalformedProof)],
+        &[custom(ProofError::ProofIncomplete)],
     );
 }
 
