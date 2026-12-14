@@ -13,6 +13,7 @@ publish = false
 p3-air = { workspace = true }
 p3-field = { workspace = true }
 p3-koala-bear = { workspace = true }
+wincode = { workspace = true }
 
 [lints]
 workspace = true

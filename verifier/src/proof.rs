@@ -2,7 +2,8 @@
 //!
 //! The wire types mirror the encoder of the prover (`stark/encoding.rs` in the
 //! prover crate) field by field.  A field element is its canonical `u32`, a
-//! digest is 32 bytes, and every vector has a `u64` little-endian length.
+//! digest is 32 bytes, and every vector has a little-endian `u16` length (`ProofLen` of the
+//! AIR crate).
 //!
 //! The prover writes the head, the openings and then the tail.  This crate reads another
 //! order, the upload layout: the head, the tail and then the openings.  What the transcript
@@ -23,6 +24,7 @@ use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
 use p3_merkle_tree::PrunedMerklePaths;
 use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues, Proof};
+use solana_ed25519_pokos_air::settings::{PROOF_ENCODING, ProofLen};
 use wincode::SchemaRead;
 
 use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig, Val, ValMmcs};
@@ -147,9 +149,10 @@ impl Walker<'_> {
     }
 
     fn len(&mut self) -> Option<usize> {
-        let bytes = self.bytes.get(self.at..self.at.checked_add(8)?)?;
-        self.at += 8;
-        let len = usize::try_from(u64::from_le_bytes(bytes.try_into().ok()?)).ok()?;
+        const PREFIX: usize = size_of::<ProofLen>();
+        let bytes = self.bytes.get(self.at..self.at.checked_add(PREFIX)?)?;
+        self.at += PREFIX;
+        let len = usize::from(ProofLen::from_le_bytes(bytes.try_into().ok()?));
         // An item is at least a byte, so no length exceeds what is left.
         (len <= self.bytes.len() - self.at).then_some(len)
     }
@@ -283,8 +286,10 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
         spans
     };
 
-    let head: WireHead = wincode::deserialize_exact(&bytes[..head_end]).ok()?;
-    let tail: WireTail = wincode::deserialize_exact(&bytes[head_end..tail_end]).ok()?;
+    let head: WireHead =
+        wincode::config::deserialize_exact(&bytes[..head_end], PROOF_ENCODING).ok()?;
+    let tail: WireTail =
+        wincode::config::deserialize_exact(&bytes[head_end..tail_end], PROOF_ENCODING).ok()?;
 
     let empty_opening = || BatchMultiOpening {
         opened_values: Vec::new(),
@@ -304,7 +309,8 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
                 Need::All => full_input_opening(wire)?,
                 Need::InputBatch(wanted) if wanted == batch => full_input_opening(wire)?,
                 Need::Queries { first, end } => {
-                    let rows: WireInputRows = wincode::deserialize(wire).ok()?;
+                    let rows: WireInputRows =
+                        wincode::config::deserialize(wire, PROOF_ENCODING).ok()?;
                     BatchMultiOpening {
                         opened_values: pick(&rows.opened_values, first..end, |matrices| {
                             try_map2(matrices, val_from_wire)
@@ -335,7 +341,8 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
                 Need::All => full_round(wire)?,
                 Need::Round(wanted) if wanted == round => full_round(wire)?,
                 Need::Queries { first, end } => {
-                    let step: WireStepSiblings = wincode::deserialize(wire).ok()?;
+                    let step: WireStepSiblings =
+                        wincode::config::deserialize(wire, PROOF_ENCODING).ok()?;
                     CommitPhaseMultiStep {
                         sibling_values: pick(&step.sibling_values, first..end, |row| {
                             try_map(row, challenge_from_wire)
@@ -384,7 +391,8 @@ pub fn decode_parts(bytes: &[u8], need: Need) -> Option<SeedChainStarkProof> {
 
 /// The whole opening of one input commitment, decoded from its wire form.
 fn full_input_opening(wire: &[u8]) -> Option<BatchMultiOpening<Val, ValMmcs>> {
-    let opening: WireInputOpening = wincode::deserialize_exact(wire).ok()?;
+    let opening: WireInputOpening =
+        wincode::config::deserialize_exact(wire, PROOF_ENCODING).ok()?;
     Some(BatchMultiOpening {
         opened_values: try_map3(&opening.opened_values, val_from_wire)?,
         opening_proof: (
@@ -397,7 +405,8 @@ fn full_input_opening(wire: &[u8]) -> Option<BatchMultiOpening<Val, ValMmcs>> {
 }
 
 fn full_round(wire: &[u8]) -> Option<CommitPhaseMultiStep<Challenge, ChallengeMmcs>> {
-    let step: WireCommitPhaseStep = wincode::deserialize_exact(wire).ok()?;
+    let step: WireCommitPhaseStep =
+        wincode::config::deserialize_exact(wire, PROOF_ENCODING).ok()?;
     Some(CommitPhaseMultiStep {
         sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
         opening_proof: (
