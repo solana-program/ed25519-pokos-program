@@ -40,21 +40,17 @@ format-check-%:
 powerset-%:
 	cargo $(nightly) hack check --feature-powerset --all-targets --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
 
+# The no_std check builds for the bpf target unless a package overrides it.  The dependencies of
+# the air crate do not build there, since bpfel-unknown-none has no atomics, so it is checked on
+# a bare-metal target that has them.
+NO_STD_TARGET = bpfel-unknown-none
+
+check-no-std-alloc-air: NO_STD_TARGET = thumbv7em-none-eabihf
+
 check-no-std-alloc-%:
 	cargo $(nightly) hack check \
-		--target bpfel-unknown-none \
+		--target $(NO_STD_TARGET) \
 		--each-feature \
-		--manifest-path $(call make-path,$*)/Cargo.toml \
-		-Zbuild-std=alloc,core \
-		$(ARGS)
-
-# The dependencies of the air crate do not build for bpfel-unknown-none, which has no atomics, so
-# its no_std check runs on a bare-metal target that has them.
-NO_STD_ATOMICS_TARGET = thumbv7em-none-eabihf
-
-check-no-std-atomics-%:
-	cargo $(nightly) check \
-		--target $(NO_STD_ATOMICS_TARGET) \
 		--manifest-path $(call make-path,$*)/Cargo.toml \
 		-Zbuild-std=alloc,core \
 		$(ARGS)
@@ -80,4 +76,4 @@ format-rust:
 
 # Everything the workflow runs, for one package after the other.
 ci: $(foreach p,$(PACKAGES),format-check-$(p) clippy-$(p) build-doc-$(p) powerset-$(p)) \
-	check-no-std-atomics-air build-sbf-program $(foreach p,$(PACKAGES),test-$(p))
+	build-sbf-program $(foreach p,$(PACKAGES),test-$(p))

@@ -9,7 +9,7 @@ on:
 env:
   SBPF_PROGRAM_PACKAGES: "['program']"
   RUST_PACKAGES: "['air', 'interface', 'prover', 'verifier', 'program']"
-  NO_STD_ALLOC_PACKAGES: "['interface']"
+  NO_STD_ALLOC_PACKAGES: "['air', 'interface']"
 
 jobs:
   set_env:
@@ -47,23 +47,6 @@ jobs:
       no-std-toolchain: ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }}
       no-std-alloc-packages: ${{ needs.set_env.outputs.NO_STD_ALLOC_PACKAGES }}
       generate-clients: false
-
-  air-no-std:
-    name: Check no-std alloc on a target with atomics (air)
-    needs: set_env
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Rust
-        run: rustup toolchain install ${{ needs.set_env.outputs.RUST_TOOLCHAIN_NIGHTLY }} --profile minimal --component rust-src
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Check
-        run: make check-no-std-atomics-air
 
   prover-default-settings:
     name: Test the prover under the default proof settings
