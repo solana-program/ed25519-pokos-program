@@ -343,8 +343,8 @@ the 5 without a product make one piece: `1 + 5 · 2 = 11`.  `NEXT_ACCUMULATORS` 
 ## Proof settings
 
 `src/settings.rs` holds the settings every proof is made and verified under: blowup,
-queries, folding arity, grinding bits and the Merkle and hiding parameters.  A proof does not
-carry them, and a proof made under other settings does not verify.  The prover and the
+queries, folding arity, grinding bits, the Merkle and hiding parameters, and the `wincode`
+configuration of the encoding (lengths as `u16`).  A proof does not carry them, and a proof made under other settings does not verify.  The prover and the
 on-chain verifier both read them from there, so they cannot drift apart.
 
 ## Files
