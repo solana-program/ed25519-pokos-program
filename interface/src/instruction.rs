@@ -32,10 +32,30 @@ use alloc::vec::Vec;
 use crate::proof_data::Ed25519PokosStatement;
 
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
-pub const VERIFY_STEPS: u16 = 25;
+pub const VERIFY_STEPS: u16 = 15;
 
-/// The compute budget each verification step is sized for.
+/// The most compute units a transaction may use: the budget every verification step is sized
+/// for.
 pub const STEP_COMPUTE_UNIT_LIMIT: u32 = 1_400_000;
+
+/// The compute unit limit each step requests, which is what the transaction pays its priority
+/// fee on: the units the step used when measured, with a margin of about five percent and the writes
+/// that share its transaction, rounded up to 10,000.  A test of the program runs every step
+/// and fails if one needs more, so a change to the verifier must update this table.
+pub const STEP_COMPUTE_UNIT_LIMITS: [u32; VERIFY_STEPS as usize] = [
+    380_000, 1_160_000, 1_160_000, 1_350_000, 1_350_000, 1_230_000, 1_260_000, 1_190_000, 660_000,
+    1_300_000, 1_160_000, 380_000, 1_310_000, 1_230_000, 360_000,
+];
+
+/// The compute unit limit that `step` requests.
+///
+/// A step past the last one gets the largest limit.
+pub fn step_compute_unit_limit(step: u16) -> u32 {
+    STEP_COMPUTE_UNIT_LIMITS
+        .get(usize::from(step))
+        .copied()
+        .unwrap_or(STEP_COMPUTE_UNIT_LIMIT)
+}
 
 /// The heap each verification step needs, to be requested with `RequestHeapFrame`.
 pub const STEP_HEAP_BYTES: u32 = 256 * 1024;
@@ -82,7 +102,7 @@ pub enum ProofInstruction {
     ///
     /// Accounts:
     ///   0. `[writable]` The proof buffer.
-    ///   1. `[]` The authority, which will write the proof and close the buffer.
+    ///   1. `[signer]` The authority, which will write the proof and close the buffer.
     ///
     /// Data: the statement to verify the proof against, and the length of the proof.
     InitializeProofBuffer {
@@ -108,7 +128,7 @@ pub enum ProofInstruction {
     ///
     /// The last step also takes
     ///   2. `[writable]` The context state account to fill in.
-    ///   3. `[]` The context state authority.
+    ///   3. `[signer]` The context state authority.
     ///
     /// Data: the number of the step, which must be the buffer's next step.
     Verify { step: u16 },
@@ -223,7 +243,7 @@ mod builders {
             },
             alloc::vec![
                 AccountMeta::new(*buffer, false),
-                AccountMeta::new_readonly(*authority, false),
+                AccountMeta::new_readonly(*authority, true),
             ],
         )
     }
@@ -271,7 +291,7 @@ mod builders {
         ];
         if let Some((state, authority)) = context_state {
             accounts.push(AccountMeta::new(*state, false));
-            accounts.push(AccountMeta::new_readonly(*authority, false));
+            accounts.push(AccountMeta::new_readonly(*authority, true));
         }
         instruction(&ProofInstruction::Verify { step }, accounts)
     }
@@ -303,7 +323,7 @@ mod builders {
         context_state: Option<(&Address, &Address)>,
     ) -> Vec<Instruction> {
         alloc::vec![
-            compute_budget(2, STEP_COMPUTE_UNIT_LIMIT),
+            compute_budget(2, step_compute_unit_limit(step)),
             compute_budget(1, STEP_HEAP_BYTES),
             verify(buffer, buffer_authority, step, context_state),
         ]
@@ -499,7 +519,7 @@ mod tests {
             assert_eq!(ixs[0].data[0], 2);
             assert_eq!(
                 u32::from_le_bytes(ixs[0].data[1..].try_into().unwrap()),
-                STEP_COMPUTE_UNIT_LIMIT
+                step_compute_unit_limit(i as u16)
             );
             assert_eq!(ixs[1].data[0], 1);
             assert_eq!(
