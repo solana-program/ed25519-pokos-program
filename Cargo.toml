@@ -26,7 +26,7 @@ solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0" }
 solana-ed25519-pokos-verifier = { path = "verifier", version = "0.1.0" }
 
 # The AIR is shared by the prover and the verifier.
-ed25519-pokos-air = { path = "air", version = "0.1.0" }
+solana-ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 # Prover
 num-bigint = "0.5"

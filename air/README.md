@@ -1,4 +1,4 @@
-# ed25519-pokos-air
+# solana-ed25519-pokos-air
 
 The AIR of the Ed25519 proof of knowledge of a seed: the trace layout, the constraints, the
 public values and the periodic-column layout.  It is `no_std`, so that the on-chain verifier

@@ -1,7 +1,7 @@
 //! Plonky3 AIR definition for the seed chain: two SHA-512 compressions, then the
 //! scalar multiplication that turns the last digest into the public key.
 //!
-//! The layout and the constraints live in the `no_std` crate [`ed25519_pokos_air`], which
+//! The layout and the constraints live in the `no_std` crate [`solana_ed25519_pokos_air`], which
 //! the on-chain verifier shares.  This module adds what only the prover needs: the periodic
 //! columns and the trace builders.  The documentation of the layout is in that crate.
 //!
@@ -17,15 +17,15 @@ mod trace_builder;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use ed25519_pokos_air::SeedChainConstraints;
-use ed25519_pokos_air::columns::AIR_WIDTH;
-use ed25519_pokos_air::scalar_mul::PERIODIC_WIDTH;
 use p3_air::{Air, AirBuilder, BaseAir};
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
+use solana_ed25519_pokos_air::SeedChainConstraints;
+use solana_ed25519_pokos_air::columns::AIR_WIDTH;
+use solana_ed25519_pokos_air::scalar_mul::PERIODIC_WIDTH;
 
-pub(crate) use ed25519_pokos_air::PUBLIC_VALUE_COUNT;
-pub use ed25519_pokos_air::{TRACE_COLS, TRACE_ROWS};
+pub(crate) use solana_ed25519_pokos_air::PUBLIC_VALUE_COUNT;
+pub use solana_ed25519_pokos_air::{TRACE_COLS, TRACE_ROWS};
 
 /// The Plonky3 AIR for the seed chain.
 ///

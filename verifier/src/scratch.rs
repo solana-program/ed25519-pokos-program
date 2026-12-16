@@ -38,10 +38,10 @@ const SLOT_LEN: usize = 4 + MAX_ARITY * CHALLENGE_LEN;
 /// The Lagrange weights of the trace rows at `zeta`.
 const WEIGHTS: usize = ROWS + settings::NUM_QUERIES * MAX_ROUNDS * SLOT_LEN;
 /// The periodic columns at `zeta`.
-const PERIODIC: usize = WEIGHTS + ed25519_pokos_air::TRACE_ROWS * CHALLENGE_LEN;
+const PERIODIC: usize = WEIGHTS + solana_ed25519_pokos_air::TRACE_ROWS * CHALLENGE_LEN;
 
 /// The bytes the scratch area must have.
-pub const LEN: usize = PERIODIC + ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN;
+pub const LEN: usize = PERIODIC + solana_ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN;
 
 /// The challenges that the transcript yields, which every later step needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,7 +238,7 @@ pub fn read_row(
 
 /// Saves the Lagrange weights of the trace rows.
 pub fn write_weights(scratch: &mut [u8], weights: &[[u32; 4]]) -> Result<(), Error> {
-    if scratch.len() < LEN || weights.len() != ed25519_pokos_air::TRACE_ROWS {
+    if scratch.len() < LEN || weights.len() != solana_ed25519_pokos_air::TRACE_ROWS {
         return Err(Error::Scratch);
     }
     for (i, weight) in weights.iter().enumerate() {
@@ -260,7 +260,7 @@ pub fn weight_bytes(scratch: &[u8]) -> Result<&[u8], Error> {
 
 /// Saves the value of periodic column `column` at `zeta`.
 pub fn write_periodic(scratch: &mut [u8], column: usize, value: &Challenge) -> Result<(), Error> {
-    if scratch.len() < LEN || column >= ed25519_pokos_air::PERIODIC_COLS {
+    if scratch.len() < LEN || column >= solana_ed25519_pokos_air::PERIODIC_COLS {
         return Err(Error::Scratch);
     }
     put_challenge(&mut scratch[PERIODIC + column * CHALLENGE_LEN..], value);
@@ -272,7 +272,7 @@ pub fn write_periodic(scratch: &mut [u8], column: usize, value: &Challenge) -> R
 /// Only the program writes them, as canonical values, so they are not checked again.
 pub fn read_periodics(scratch: &[u8]) -> Result<Vec<RawExt>, Error> {
     let area = scratch
-        .get(PERIODIC..PERIODIC + ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN)
+        .get(PERIODIC..PERIODIC + solana_ed25519_pokos_air::PERIODIC_COLS * CHALLENGE_LEN)
         .filter(|_| scratch.len() >= LEN)
         .ok_or(Error::Scratch)?;
     Ok(area

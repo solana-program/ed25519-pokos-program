@@ -84,7 +84,7 @@ pub(crate) fn verify_seed_chain_with_settings(
 pub(crate) fn public_values_from_statement(
     statement: &SeedChainStatement,
 ) -> [KoalaBear; PUBLIC_VALUE_COUNT] {
-    ed25519_pokos_air::public_values_from_statement(
+    solana_ed25519_pokos_air::public_values_from_statement(
         &statement.commit_of_seed,
         &statement.public_key,
     )

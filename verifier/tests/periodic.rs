@@ -1,12 +1,12 @@
-use ed25519_pokos_air::scalar_mul::{
-    FIRST_ROW, NIBBLES, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PERIODIC_WIDTH, PHASE_T,
-    PHASE_X_IN, PHASE_Y_IN, STEP_ROWS, TABLE_ENTRIES, table_col,
-};
-use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
 use p3_commit::{PeriodicColumns, PolynomialSpace};
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, extension::BinomialExtensionField};
 use p3_koala_bear::KoalaBear;
 use p3_uni_stark::StarkGenericConfig;
+use solana_ed25519_pokos_air::scalar_mul::{
+    FIRST_ROW, NIBBLES, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PERIODIC_WIDTH, PHASE_T,
+    PHASE_X_IN, PHASE_Y_IN, STEP_ROWS, TABLE_ENTRIES, table_col,
+};
+use solana_ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
 use solana_ed25519_pokos_verifier::config::{Challenge, Challenger, Val, setup_config};
 use solana_ed25519_pokos_verifier::periodic;
 

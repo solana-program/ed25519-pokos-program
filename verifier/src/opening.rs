@@ -75,7 +75,7 @@ pub fn geometry(
         <ConfigPcs as UnivariateStarkPcs<Challenge, Challenger>>::log_max_trace_height(pcs),
     )?;
     if base_degree_bits != LOG_TRACE_ROWS
-        || public_values.len() != ed25519_pokos_air::PUBLIC_VALUE_COUNT
+        || public_values.len() != solana_ed25519_pokos_air::PUBLIC_VALUE_COUNT
     {
         return Err(InvalidProofShapeError::OpenedValuesDimensionMismatch.into());
     }
@@ -107,8 +107,8 @@ pub fn geometry(
         return Err(VerificationError::RandomizationError);
     };
     if opened.preprocessed.is_some()
-        || opened.trace_local.len() != ed25519_pokos_air::TRACE_COLS
-        || trace_next.len() != ed25519_pokos_air::TRACE_COLS
+        || opened.trace_local.len() != solana_ed25519_pokos_air::TRACE_COLS
+        || trace_next.len() != solana_ed25519_pokos_air::TRACE_COLS
         || opened.quotient_chunks.len() != NUM_QUOTIENT_CHUNKS
         || opened.quotient_chunks.iter().any(|chunk| chunk.len() != 4)
         || random_values.len() != 4
@@ -131,10 +131,10 @@ pub fn stark_shape(config: &SeedChainStarkConfig, proof: &SeedChainStarkProof) -
     StarkShape {
         log_ext_degree: proof.degree_bits,
         log_degree: LOG_TRACE_ROWS,
-        main_width: ed25519_pokos_air::TRACE_COLS,
+        main_width: solana_ed25519_pokos_air::TRACE_COLS,
         preprocessed_width: 0,
-        num_public_values: ed25519_pokos_air::PUBLIC_VALUE_COUNT,
-        num_periodic_columns: ed25519_pokos_air::PERIODIC_COLS,
+        num_public_values: solana_ed25519_pokos_air::PUBLIC_VALUE_COUNT,
+        num_periodic_columns: solana_ed25519_pokos_air::PERIODIC_COLS,
         num_quotient_chunks: NUM_QUOTIENT_CHUNKS,
         opens_main_next_row: true,
         opens_preprocessed_next_row: false,
@@ -271,6 +271,7 @@ pub fn verify_encoded(
     let proof = crate::proof::decode_proof(proof)?;
     let gate = merkle.map_or_else(crate::gate::Gate::none, crate::gate::Gate::only);
     let config = crate::config::setup_gated_config(context, gate);
-    let public_values = ed25519_pokos_air::public_values_from_statement(commit_of_seed, public_key);
+    let public_values =
+        solana_ed25519_pokos_air::public_values_from_statement(commit_of_seed, public_key);
     verify_openings(&config, &proof, &public_values).ok()
 }

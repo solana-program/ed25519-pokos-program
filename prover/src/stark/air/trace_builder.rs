@@ -3,16 +3,18 @@
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 
-use ed25519_pokos_air::columns::{
+use solana_ed25519_pokos_air::columns::{
     AIR_WIDTH, BIT_A_BASE, BIT_B_BASE, BIT_E_BASE, BIT_F_BASE, BIT_W_BASE, CARRY_A_BIT_BASE,
     CARRY_E_BIT_BASE, CARRY_SCHED_BIT_BASE, LIMB_BITS, LIMB_C, LIMB_CH, LIMB_D, LIMB_G, LIMB_H,
     LIMB_MAJ, LIMBS_PER_WORD, PAYLOAD_WORDS, ROUND_CARRY_BITS, ROUNDS, SCHED_CARRY_BITS,
     SCHED_STAGE_SMALL_SIGMA0, SCHED_STAGE_SMALL_SIGMA1, SCHED_STAGE_WORD, SCHED_STAGES, WORD_BITS,
     feed_forward_carry_col, limb_col, payload_col, sched_col,
 };
-use ed25519_pokos_air::limbs;
-use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
-use ed25519_pokos_air::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use solana_ed25519_pokos_air::limbs;
+use solana_ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use solana_ed25519_pokos_air::sha512::ops::{
+    big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1,
+};
 
 use crate::segments::BLOCK_WORDS;
 use crate::stark::sha512::BlockTrace;

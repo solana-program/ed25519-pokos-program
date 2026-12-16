@@ -10,7 +10,7 @@ homepage = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
-ed25519-pokos-air = { workspace = true }
+solana-ed25519-pokos-air = { workspace = true }
 p3-air = { workspace = true }
 p3-challenger = { workspace = true }
 p3-commit = { workspace = true }

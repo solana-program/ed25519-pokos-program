@@ -16,7 +16,7 @@
 
 use zeroize::Zeroizing;
 
-pub(crate) use ed25519_pokos_air::{BLOCK_WORDS, PAYLOAD_WORDS, SEGMENT_COUNT};
+pub(crate) use solana_ed25519_pokos_air::{BLOCK_WORDS, PAYLOAD_WORDS, SEGMENT_COUNT};
 
 use crate::{ED25519_SEED_LEN, Seed};
 

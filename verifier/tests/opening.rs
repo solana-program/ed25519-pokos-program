@@ -14,7 +14,7 @@ fn the_real_proof_opens() {
     );
     let config = setup_config(&f.context);
     let public_values =
-        ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
+        solana_ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
     verify_openings(&config, &proof, &public_values).expect("the openings verify");
 }
 
@@ -24,7 +24,7 @@ fn a_proof_for_another_context_does_not_open() {
     let proof = decode_proof(&f.proof).unwrap();
     let config = setup_config(&[4; 32]);
     let public_values =
-        ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
+        solana_ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
     assert!(verify_openings(&config, &proof, &public_values).is_err());
 }
 
@@ -35,7 +35,7 @@ fn each_merkle_check_can_run_alone() {
 
     let f = common::fixture();
     let public_values =
-        ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
+        solana_ed25519_pokos_air::public_values_from_statement(&f.commit_of_seed, &f.public_key);
 
     // Count the checks with a gate that runs none.
     let counter = Gate::only(usize::MAX - 1);

@@ -18,8 +18,8 @@ mod security;
 pub(crate) type Val = KoalaBear;
 type ByteHash = Keccak256Hash;
 type FieldHash = SerializingHasher<ByteHash>;
-pub(crate) use ed25519_pokos_air::settings::DIGEST_BYTES;
-use ed25519_pokos_air::settings::{self, MERKLE_SALT_ELEMS, NUM_RANDOM_CODEWORDS};
+pub(crate) use solana_ed25519_pokos_air::settings::DIGEST_BYTES;
+use solana_ed25519_pokos_air::settings::{self, MERKLE_SALT_ELEMS, NUM_RANDOM_CODEWORDS};
 type MyCompress = CompressionFunctionFromHasher<ByteHash, 2, DIGEST_BYTES>;
 type ValMmcs = MerkleTreeHidingMmcs<
     Val,
@@ -53,7 +53,7 @@ pub(crate) type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
 /// Both prover and verifier must use identical settings.  A proof does not carry them:
 /// they are fixed by the protocol, and a proof made under other settings does not verify.
 ///
-/// The defaults are those of [`ed25519_pokos_air::settings`], which the on-chain verifier
+/// The defaults are those of [`solana_ed25519_pokos_air::settings`], which the on-chain verifier
 /// reads as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProofSettings {

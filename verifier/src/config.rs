@@ -24,8 +24,8 @@ use crate::hash::Keccak256;
 pub type Val = KoalaBear;
 pub type Challenge = BinomialExtensionField<Val, 4>;
 
-use ed25519_pokos_air::settings::MERKLE_SALT_ELEMS;
-pub use ed25519_pokos_air::settings::{self, DIGEST_BYTES, NUM_RANDOM_CODEWORDS};
+use solana_ed25519_pokos_air::settings::MERKLE_SALT_ELEMS;
+pub use solana_ed25519_pokos_air::settings::{self, DIGEST_BYTES, NUM_RANDOM_CODEWORDS};
 
 type ByteHash = Keccak256;
 type FieldHash = SerializingHasher<ByteHash>;

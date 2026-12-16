@@ -1,16 +1,16 @@
 //! The periodic columns of the scalar multiplication, which need the base-point table.
 //!
-//! The layout they follow is in [`ed25519_pokos_air::scalar_mul`].
+//! The layout they follow is in [`solana_ed25519_pokos_air::scalar_mul`].
 
-use ed25519_pokos_air::scalar_mul::{
+use p3_field::PrimeCharacteristicRing;
+use p3_koala_bear::KoalaBear;
+use solana_ed25519_pokos_air::scalar_mul::{
     FINAL_X_ROW, FINAL_Y_ROW, FIRST_ROW, NIBBLES, PERIODIC_DIGIT_WEIGHT, PERIODIC_FINAL_X,
     PERIODIC_FINAL_Y, PERIODIC_LAST_STEP, PERIODIC_LIMB_CHECK_BASE, PERIODIC_LIMB_START,
     PERIODIC_PHASE_BASE, PERIODIC_START, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE,
     PHASE_CHECK_T, PHASE_T, PHASE_X_IN, PHASE_Y_IN, STEP_ROWS, STEPS_PER_LIMB, digit_weight,
     step_limb, table_col,
 };
-use p3_field::PrimeCharacteristicRing;
-use p3_koala_bear::KoalaBear;
 
 use crate::curve::{WINDOW_COUNT, base_table};
 

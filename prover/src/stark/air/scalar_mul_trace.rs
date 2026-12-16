@@ -10,7 +10,7 @@ use crate::curve::{
     AffinePoint, FIELD_BITS, SignedWindow, TABLE_MAGNITUDES, WINDOW_COUNT, base_table, modulus,
     mul, signed_windows, window_entry,
 };
-use ed25519_pokos_air::scalar_mul::{
+use solana_ed25519_pokos_air::scalar_mul::{
     ACC_BASE, ACC_GROUPS, BUS_LIMB_BITS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CANONICAL_CARRY_BASE,
     CARRIES, CARRY_IN_COL, CARRY_OUT_COL, CarryShape, DIGITS_COL, GROUP_BITS, Groups, HOT_BASE,
     HOT_NEG_BASE, JUNK_BASE, JUNK_BITS, NIBBLE_BASE, NIBBLES, PHASE_CHECK_T, PHASE_CHECK_W,
@@ -19,7 +19,7 @@ use ed25519_pokos_air::scalar_mul::{
     STEPS_PER_LIMB, VALUE_BITS, X_SHAPE, Y_SHAPE, digit_weight, digits, product_groups,
     value_groups,
 };
-use ed25519_pokos_air::scalar_mul_constraints::PUBLIC_KEY_VALUES;
+use solana_ed25519_pokos_air::scalar_mul_constraints::PUBLIC_KEY_VALUES;
 
 /// The registers as they stand on the row being written.
 struct Registers {

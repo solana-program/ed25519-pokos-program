@@ -2,15 +2,15 @@ use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
 
-use ed25519_pokos_air::columns::{
+use solana_ed25519_pokos_air::columns::{
     AIR_WIDTH, PAYLOAD_WORDS, PERIODIC_BLOCK_START_SELECTOR, PERIODIC_COMMIT_FINAL_SELECTOR,
     PERIODIC_EXPAND_FINAL_SELECTOR, PERIODIC_FIXED_INIT_W_SELECTOR, PERIODIC_K_BASE,
     PERIODIC_PAYLOAD_WORD0_SELECTOR, PERIODIC_ROUND_SELECTOR, PERIODIC_SCHEDULE_SELECTOR,
     PERIODIC_SHA_ROW_SELECTOR, PERIODIC_W_BASE, ROUNDS, SEGMENT_ROWS,
 };
-use ed25519_pokos_air::scalar_mul::{FIRST_ROW, PERIODIC_WIDTH, SCALAR_MUL_ROWS};
-use ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
-use ed25519_pokos_air::{
+use solana_ed25519_pokos_air::scalar_mul::{FIRST_ROW, PERIODIC_WIDTH, SCALAR_MUL_ROWS};
+use solana_ed25519_pokos_air::sha512::constants::{INITIAL_STATE, K};
+use solana_ed25519_pokos_air::{
     DIGEST_LIMBS, PUBLIC_VALUE_COUNT, TRACE_ROWS, state_public_values, word_limbs,
 };
 
@@ -171,9 +171,9 @@ mod tests {
     use super::super::SeedChainAir;
     use super::*;
     use crate::curve::WINDOW_COUNT;
-    use ed25519_pokos_air::columns::LIMB_BASE;
-    use ed25519_pokos_air::columns::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE};
-    use ed25519_pokos_air::scalar_mul::{
+    use solana_ed25519_pokos_air::columns::LIMB_BASE;
+    use solana_ed25519_pokos_air::columns::{PAYLOAD_BASE, SCALAR_MUL_EXTRA_BASE};
+    use solana_ed25519_pokos_air::scalar_mul::{
         ACC_BASE, ACC_GROUPS, BUS_LIMBS, BUS_X_BASE, BUS_Y_COLS, CARRY_IN_COL, CARRY_OUT_COL,
         DIGIT_MAGNITUDES, DIGITS_COL, FINAL_X_ROW, FINAL_Y_ROW, HOT_BASE, HOT_NEG_BASE, JUNK_BASE,
         NIBBLE_BASE, NIBBLES, PHASE_CHECK_T, PHASE_CHECK_W, PHASE_CHECK_X, PHASE_CHECK_Y, PHASE_T,
@@ -565,7 +565,7 @@ mod tests {
 
         assert_eq!(
             honest.public_values[DIGEST_LIMBS..],
-            ed25519_pokos_air::public_key_values(&public_key)
+            solana_ed25519_pokos_air::public_key_values(&public_key)
         );
     }
 
@@ -592,14 +592,14 @@ mod tests {
             let trace = build_seed_chain_trace(&seed);
             assert_eq!(
                 trace.public_values[DIGEST_LIMBS..],
-                ed25519_pokos_air::public_key_values(&key)
+                solana_ed25519_pokos_air::public_key_values(&key)
             );
         }
         for seed in edge_seeds() {
             let trace = build_seed_chain_trace(&seed);
             assert_eq!(
                 trace.public_values[DIGEST_LIMBS..],
-                ed25519_pokos_air::public_key_values(&crate::public_key(&seed))
+                solana_ed25519_pokos_air::public_key_values(&crate::public_key(&seed))
             );
         }
     }

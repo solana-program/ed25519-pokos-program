@@ -74,7 +74,7 @@ pub const PERIODIC_STEPS: usize = 1 + periodic::table_entries() / TABLE_ENTRIES_
 /// sections share a step and the costly ones have a step to themselves.  The groups follow
 /// the measured cost of each section; the tests run every step under the limit.
 const AIR_PLAN: [(usize, usize); 4] = [(0, 12), (12, 16), (16, 20), (20, 24)];
-const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == ed25519_pokos_air::EVAL_SECTIONS);
+const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == solana_ed25519_pokos_air::EVAL_SECTIONS);
 
 /// The steps of the AIR constraints: one for each group of sections.  The last also compares
 /// the folded constraints with the quotient.
@@ -162,7 +162,7 @@ type Fri = p3_fri::FriProof<Challenge, ChallengeMmcs, Val, Vec<BatchMultiOpening
 struct Prepared {
     config: SeedChainStarkConfig,
     proof: SeedChainStarkProof,
-    public_values: [Val; ed25519_pokos_air::PUBLIC_VALUE_COUNT],
+    public_values: [Val; solana_ed25519_pokos_air::PUBLIC_VALUE_COUNT],
     geometry: Geometry,
 }
 
@@ -178,7 +178,7 @@ impl Prepared {
         let proof = decode_parts(proof, need).ok_or(Error::Malformed)?;
         let config = setup_config(context);
         let public_values =
-            ed25519_pokos_air::public_values_from_statement(commit_of_seed, public_key);
+            solana_ed25519_pokos_air::public_values_from_statement(commit_of_seed, public_key);
         let geometry = geometry(&config, &proof, &public_values).map_err(|_| Error::Malformed)?;
         Ok(Box::new(Self {
             config,
@@ -667,7 +667,7 @@ fn periodic_step(context: &[u8; 32], scratch: &mut [u8], step: usize) -> Result<
         let zeta = read_challenge(scratch, Slot::Zeta)?;
         let config = setup_config(context);
         let domain = <crate::config::Pcs as p3_commit::Pcs<Challenge, Challenger>>::
-            natural_domain_for_degree(config.pcs(), ed25519_pokos_air::TRACE_ROWS);
+            natural_domain_for_degree(config.pcs(), solana_ed25519_pokos_air::TRACE_ROWS);
         let weights = periodic::weights(domain.shift(), zeta).ok_or(Error::Rejected)?;
         scratch::write_weights(scratch, &weights)?;
         for (column, value) in periodic::sparse_values(scratch::weight_bytes(scratch)?)

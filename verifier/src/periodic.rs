@@ -9,12 +9,12 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use ed25519_pokos_air::scalar_mul::{
+use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField32, TwoAdicField};
+use solana_ed25519_pokos_air::scalar_mul::{
     FIRST_ROW, NIBBLES, PERIODIC_TABLE_P_BASE, PERIODIC_TABLE_Q_BASE, PHASE_T, PHASE_X_IN,
     PHASE_Y_IN, STEP_ROWS, TABLE_ENTRIES, table_col,
 };
-use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
-use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, PrimeField32, TwoAdicField};
+use solana_ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
 
 use crate::config::{Challenge, Val};
 use crate::raw::{self, read_u32};
