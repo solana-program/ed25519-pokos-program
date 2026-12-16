@@ -5,7 +5,7 @@ use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::state::{BufferStatus, ProofBufferMut};
 
-use super::{check_buffer_authority, custom, read_buffer_mut};
+use super::{check_buffer_authority, read_buffer_mut};
 
 pub(super) fn write_proof(
     program_id: &Address,
@@ -26,15 +26,15 @@ pub(super) fn write_proof(
         header.status(),
         Some(BufferStatus::Uploading | BufferStatus::Verifying)
     ) {
-        return Err(custom(ProofError::InvalidBufferState));
+        return Err(ProofError::InvalidBufferState.into());
     }
     if offset != header.written() {
-        return Err(custom(ProofError::UnexpectedOffset));
+        return Err(ProofError::UnexpectedOffset.into());
     }
     let end = offset
         .checked_add(chunk.len())
         .filter(|&end| end <= header.proof_len())
-        .ok_or(custom(ProofError::ChunkOutOfBounds))?;
+        .ok_or(ProofError::ChunkOutOfBounds)?;
     proof[offset..end].copy_from_slice(chunk);
     header.written = (end as u32).to_le_bytes();
     Ok(())

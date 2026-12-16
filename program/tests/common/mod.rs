@@ -9,7 +9,6 @@ use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{ProofBuffer, ProofBufferHeader};
-use solana_program_error::ProgramError;
 
 #[path = "../../../verifier/tests/common/mod.rs"]
 mod verifier_fixture;
@@ -71,5 +70,5 @@ pub fn owned(len: usize) -> Account {
 
 /// The check that the program fails with `error`.
 pub fn custom(error: ProofError) -> Check<'static> {
-    Check::err(ProgramError::Custom(error.code()))
+    Check::err(error.into())
 }

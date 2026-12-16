@@ -60,7 +60,7 @@ bytemuck_derive = "1.10.2"
 # Solana SDK
 solana-account = "5"
 solana-instruction = "4"
-solana-program-error = "3"
+solana-program-error = { version = "3", default-features = false }
 solana-pubkey = "4"
 
 # Testing

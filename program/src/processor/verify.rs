@@ -10,9 +10,7 @@ use solana_ed25519_pokos_interface::state::{
 };
 use solana_ed25519_pokos_verifier::{proof, staged};
 
-use super::{
-    check_buffer_authority, check_owner, check_signer, check_writable, custom, read_buffer_mut,
-};
+use super::{check_buffer_authority, check_owner, check_signer, check_writable, read_buffer_mut};
 
 const _: () = assert!(solana_ed25519_pokos_verifier::scratch::LEN <= SCRATCH_LEN);
 const _: () = assert!(staged::STEPS == VERIFY_STEPS as usize);
@@ -27,7 +25,7 @@ pub(super) fn verify(
     };
     check_buffer_authority(program_id, buffer, buffer_authority)?;
     if step >= VERIFY_STEPS {
-        return Err(custom(ProofError::UnexpectedStep));
+        return Err(ProofError::UnexpectedStep.into());
     }
 
     let mut data = buffer.try_borrow_mut()?;
@@ -41,10 +39,10 @@ pub(super) fn verify(
     match header.status() {
         Some(BufferStatus::Uploading) if step == 0 => {}
         Some(BufferStatus::Verifying) => {}
-        _ => return Err(custom(ProofError::InvalidBufferState)),
+        _ => return Err(ProofError::InvalidBufferState.into()),
     }
     if header.next_step() != step {
-        return Err(custom(ProofError::UnexpectedStep));
+        return Err(ProofError::UnexpectedStep.into());
     }
     let statement = header.statement;
     let is_last = step + 1 == VERIFY_STEPS;
@@ -69,12 +67,12 @@ pub(super) fn verify(
     // The steps from `CLAIMS_STEPS` on read the openings, which come last.
     if usize::from(step) >= staged::CLAIMS_STEPS {
         if uploaded.len() != header.proof_len() {
-            return Err(custom(ProofError::ProofIncomplete));
+            return Err(ProofError::ProofIncomplete.into());
         }
     } else if uploaded.len() < header.proof_len() && proof::claims_len(uploaded).is_none() {
         // The earlier steps read the head and the tail: if they are not all uploaded yet,
         // the proof is incomplete, not malformed.
-        return Err(custom(ProofError::ProofIncomplete));
+        return Err(ProofError::ProofIncomplete.into());
     }
 
     run_verifier_step(&statement, scratch, uploaded, step)?;
@@ -115,9 +113,9 @@ fn run_verifier_step(
         usize::from(step),
     )
     .map_err(|error| match error {
-        staged::Error::Malformed => custom(ProofError::MalformedProof),
+        staged::Error::Malformed => ProofError::MalformedProof.into(),
         staged::Error::Rejected | staged::Error::NoSuchStep => {
-            custom(ProofError::ProofVerificationFailed)
+            ProofError::ProofVerificationFailed.into()
         }
         staged::Error::Scratch => ProgramError::InvalidAccountData,
     })

@@ -8,7 +8,7 @@ use solana_ed25519_pokos_interface::state::{
     BufferStatus, MAX_PROOF_LEN, ProofBufferMut, proof_buffer_len,
 };
 
-use super::{check_owner, check_signer, check_writable, custom};
+use super::{check_owner, check_signer, check_writable};
 
 pub(super) fn initialize_proof_buffer(
     program_id: &Address,
@@ -24,7 +24,7 @@ pub(super) fn initialize_proof_buffer(
     // The authority consents to being named, so nobody can bind a buffer to another key.
     check_signer(authority)?;
     if proof_len == 0 || proof_len > MAX_PROOF_LEN {
-        return Err(custom(ProofError::MalformedProof));
+        return Err(ProofError::MalformedProof.into());
     }
 
     let mut data = buffer.try_borrow_mut()?;
@@ -36,7 +36,7 @@ pub(super) fn initialize_proof_buffer(
     } = ProofBufferMut::split(&mut data).ok_or(ProgramError::InvalidAccountData)?;
     // An account that is not all zeros was initialized already.
     if bytemuck::bytes_of(header).iter().any(|&b| b != 0) {
-        return Err(custom(ProofError::InvalidBufferState));
+        return Err(ProofError::InvalidBufferState.into());
     }
     // The verifier trusts the scratch area to start as zeros.
     if scratch
@@ -45,7 +45,7 @@ pub(super) fn initialize_proof_buffer(
         .iter()
         .any(|word| u64::from_le_bytes(*word) != 0)
     {
-        return Err(custom(ProofError::InvalidBufferState));
+        return Err(ProofError::InvalidBufferState.into());
     }
     header.authority = *authority.address();
     header.statement = statement;

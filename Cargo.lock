@@ -2548,6 +2548,7 @@ dependencies = [
  "bytemuck_derive",
  "solana-address 2.9.1",
  "solana-instruction 4.0.0",
+ "solana-program-error",
 ]
 
 [[package]]

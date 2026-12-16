@@ -7,7 +7,6 @@ mod write_proof;
 
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
-use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::ProofInstruction;
 use solana_ed25519_pokos_interface::state::{ProofBuffer, ProofBufferMut};
 
@@ -33,10 +32,6 @@ pub fn process_instruction(
         ProofInstruction::CloseProofBuffer => close_proof_buffer(program_id, accounts),
         ProofInstruction::CloseContextState => close_context_state(program_id, accounts),
     }
-}
-
-pub(super) fn custom(error: ProofError) -> ProgramError {
-    ProgramError::Custom(error.code())
 }
 
 pub(super) fn check_owner(account: &AccountView, program_id: &Address) -> ProgramResult {
