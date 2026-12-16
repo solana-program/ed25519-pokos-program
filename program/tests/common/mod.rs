@@ -41,15 +41,9 @@ pub fn real_proof() -> Proof {
     }
 }
 
-/// The program, loaded from `target/deploy` with the default compute budget.
+/// The program, loaded from `SBF_OUT_DIR`, which `.cargo/config.toml` sets to `target/deploy`,
+/// with the default compute budget.
 pub fn mollusk() -> Mollusk {
-    // SAFETY: every test sets the same value before any thread reads it for the binary.
-    unsafe {
-        std::env::set_var(
-            "SBF_OUT_DIR",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy"),
-        );
-    }
     Mollusk::new(&ID, "solana_ed25519_pokos_program")
 }
 
