@@ -61,7 +61,6 @@ bytemuck_derive = "1.10.2"
 solana-account = "5"
 solana-instruction = "4"
 solana-program-error = { version = "3", default-features = false }
-solana-pubkey = "4"
 
 # Testing
 mollusk-svm = "0.18"

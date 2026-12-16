@@ -5,6 +5,7 @@
 use mollusk_svm::Mollusk;
 use mollusk_svm::result::Check;
 use solana_account::Account;
+use solana_address::Address;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
     close_context_state, close_proof_buffer, initialize_proof_buffer, verify,
@@ -16,7 +17,6 @@ use solana_ed25519_pokos_interface::state::{
 use solana_ed25519_pokos_interface::transaction::{MAX_CHUNK_LEN, write_proof};
 use solana_instruction::Instruction;
 use solana_program_error::ProgramError;
-use solana_pubkey::Pubkey;
 
 mod common;
 
@@ -35,23 +35,23 @@ fn statement() -> Ed25519PokosStatement {
 fn wallet() -> Account {
     Account {
         lamports: 1_000_000,
-        owner: Pubkey::default(),
+        owner: Address::default(),
         ..Account::default()
     }
 }
 
 struct Fixture {
     mollusk: Mollusk,
-    buffer: Pubkey,
-    authority: Pubkey,
+    buffer: Address,
+    authority: Address,
 }
 
 impl Fixture {
     fn new() -> Self {
         Self {
             mollusk: mollusk(),
-            buffer: Pubkey::new_unique(),
-            authority: Pubkey::new_unique(),
+            buffer: Address::new_unique(),
+            authority: Address::new_unique(),
         }
     }
 
@@ -59,14 +59,14 @@ impl Fixture {
     fn run(
         &self,
         ix: &Instruction,
-        accounts: &[(Pubkey, Account)],
+        accounts: &[(Address, Account)],
         checks: &[Check],
     ) -> mollusk_svm::result::InstructionResult {
         self.mollusk
             .process_and_validate_instruction(ix, accounts, checks)
     }
 
-    fn initialized(&self) -> Vec<(Pubkey, Account)> {
+    fn initialized(&self) -> Vec<(Address, Account)> {
         let ix =
             initialize_proof_buffer(&self.buffer, &self.authority, statement(), PROOF_LEN as u32);
         let result = self.run(
@@ -142,7 +142,7 @@ fn initialize_rejects_a_wrong_size_and_a_foreign_owner() {
         &[Check::err(ProgramError::InvalidAccountData)],
     );
     let mut foreign = owned(proof_buffer_len(PROOF_LEN));
-    foreign.owner = Pubkey::new_unique();
+    foreign.owner = Address::new_unique();
     f.run(
         &ix,
         &[(f.buffer, foreign), (f.authority, wallet())],
@@ -168,7 +168,7 @@ fn a_chunk_past_the_end_or_from_a_stranger_is_rejected() {
     let long = write_proof(&f.buffer, &f.authority, &vec![0; PROOF_LEN + 1]).remove(0);
     f.run(&long, &accounts, &[custom(ProofError::ChunkOutOfBounds)]);
 
-    let stranger = Pubkey::new_unique();
+    let stranger = Address::new_unique();
     let ix = write_proof(&f.buffer, &stranger, &[0; 10]).remove(0);
     let mut accounts = accounts;
     accounts[1] = (stranger, wallet());
@@ -199,7 +199,7 @@ fn a_step_out_of_order_or_range_is_rejected() {
 fn close_returns_lamports_to_the_destination() {
     let f = Fixture::new();
     let mut accounts = f.initialized();
-    let destination = Pubkey::new_unique();
+    let destination = Address::new_unique();
     accounts.push((destination, wallet()));
     let ix = close_proof_buffer(&f.buffer, &destination, &f.authority);
     // Account order for the instruction is buffer, destination, authority.
@@ -213,7 +213,7 @@ fn close_returns_lamports_to_the_destination() {
     assert_eq!(buffer.lamports, 0);
     assert_eq!(result.resulting_accounts[1].1.lamports, 2_000_000);
 
-    let stranger = Pubkey::new_unique();
+    let stranger = Address::new_unique();
     let ix = close_proof_buffer(&f.buffer, &destination, &stranger);
     let mut bad = ordered;
     bad[2] = (stranger, wallet());
@@ -223,8 +223,8 @@ fn close_returns_lamports_to_the_destination() {
 #[test]
 fn context_state_closes_only_for_its_authority() {
     let f = Fixture::new();
-    let state = Pubkey::new_unique();
-    let destination = Pubkey::new_unique();
+    let state = Address::new_unique();
+    let destination = Address::new_unique();
     let mut account = owned(ProofContextState::LEN);
     let record = ProofContextState::new(f.authority.to_bytes().into(), statement());
     account.data.copy_from_slice(bytemuck::bytes_of(&record));
@@ -238,7 +238,7 @@ fn context_state_closes_only_for_its_authority() {
     let result = f.run(&ix, &accounts, &[Check::success()]);
     assert_eq!(result.resulting_accounts[0].1.lamports, 0);
 
-    let stranger = Pubkey::new_unique();
+    let stranger = Address::new_unique();
     let ix = close_context_state(&state, &destination, &stranger);
     let accounts = [
         (state, account),
@@ -256,7 +256,7 @@ fn context_state_closes_only_for_its_authority() {
 fn only_the_authority_runs_a_step() {
     let f = Fixture::new();
     let mut accounts = f.initialized();
-    let stranger = Pubkey::new_unique();
+    let stranger = Address::new_unique();
     accounts[1] = (stranger, wallet());
     f.run(
         &verify(&f.buffer, &stranger, 0, None),

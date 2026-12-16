@@ -6,6 +6,7 @@
 use mollusk_svm::Mollusk;
 use mollusk_svm::result::Check;
 use solana_account::Account;
+use solana_address::Address;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
@@ -19,7 +20,6 @@ use solana_ed25519_pokos_interface::transaction::{
 use solana_ed25519_pokos_verifier::proof::claims_len;
 use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;
-use solana_pubkey::Pubkey;
 
 mod common;
 
@@ -43,8 +43,8 @@ fn mollusk() -> Mollusk {
 }
 
 /// The accounts of a buffer that is initialized for `proof`, with nothing uploaded.
-fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
-    let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Address, Address, Vec<(Address, Account)>) {
+    let (buffer, authority) = (Address::new_unique(), Address::new_unique());
     let mut accounts = vec![
         (buffer, owned(proof_buffer_len(proof.bytes.len()))),
         (authority, Account::default()),
@@ -62,7 +62,7 @@ fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey
 }
 
 /// The accounts after the proof has been uploaded to a buffer.
-fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
+fn uploaded(mollusk: &Mollusk, proof: &Proof) -> (Address, Address, Vec<(Address, Account)>) {
     let (buffer, authority, mut accounts) = initialized(mollusk, proof);
     for ix in write_proof(&buffer, &authority, &proof.bytes) {
         accounts = mollusk
@@ -77,7 +77,7 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
     let mollusk = mollusk();
     let proof = real_proof();
     let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
-    let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let (state, authority) = (Address::new_unique(), Address::new_unique());
     accounts.push((state, owned(ProofContextState::LEN)));
     accounts.push((authority, Account::default()));
 
@@ -181,7 +181,7 @@ fn the_context_state_must_be_empty() {
     let mollusk = mollusk();
     let proof = real_proof();
     let (buffer, buffer_authority, mut accounts) = uploaded(&mollusk, &proof);
-    let (state, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let (state, authority) = (Address::new_unique(), Address::new_unique());
     let mut used = vec![0; ProofContextState::LEN];
     used[0] = 1;
     accounts.push((state, owned_with(used)));
@@ -212,8 +212,8 @@ fn the_context_state_must_be_empty() {
 fn a_proof_verifies_while_it_is_uploaded() {
     let mollusk = mollusk();
     let proof = real_proof();
-    let (buffer, authority) = (Pubkey::new_unique(), Pubkey::new_unique());
-    let (state, state_authority) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let (buffer, authority) = (Address::new_unique(), Address::new_unique());
+    let (state, state_authority) = (Address::new_unique(), Address::new_unique());
     let mut accounts = vec![
         (buffer, owned(proof_buffer_len(proof.bytes.len()))),
         (authority, Account::default()),
@@ -300,7 +300,7 @@ fn partly_uploaded(
     mollusk: &Mollusk,
     proof: &Proof,
     bytes: usize,
-) -> (Pubkey, Pubkey, Vec<(Pubkey, Account)>) {
+) -> (Address, Address, Vec<(Address, Account)>) {
     let (buffer, authority, mut accounts) = initialized(mollusk, proof);
     let ix = write_chunk(&buffer, &authority, 0, &proof.bytes[..bytes]);
     accounts = mollusk

@@ -2560,12 +2560,12 @@ dependencies = [
  "mollusk-svm",
  "pinocchio",
  "solana-account",
+ "solana-address 2.9.1",
  "solana-compute-budget",
  "solana-ed25519-pokos-interface",
  "solana-ed25519-pokos-verifier",
  "solana-instruction 4.0.0",
  "solana-program-error",
- "solana-pubkey 4.4.0",
 ]
 
 [[package]]
