@@ -18,10 +18,8 @@ rust-toolchain-nightly:
 solana-cli-version:
 	@echo ${SOLANA_CLI_VERSION}
 
-# RUSTSEC-2026-0620 is in curve25519-dalek 4.1.3, which only the test harness (mollusk-svm,
-# through Agave) links; nothing of the program or the verifier uses it.
 audit:
-	cargo audit --ignore RUSTSEC-2026-0620 $(ARGS)
+	cargo audit $(ARGS)
 
 spellcheck:
 	cargo spellcheck --code 1 $(ARGS)

@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3, which only the test harness (mollusk-svm, through Agave) links;
+    # nothing of the program or the verifier uses it.
+    "RUSTSEC-2026-0620",
+]
