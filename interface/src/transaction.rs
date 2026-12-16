@@ -74,7 +74,9 @@ mod builders {
             .collect()
     }
 
-    /// The Compute Budget program, which sets the limits of a transaction.
+    /// The Compute Budget program, which sets the limits of a transaction.  Its instructions
+    /// are built here because `solana-compute-budget-interface` needs `std`, and this crate
+    /// builds without it.
     const COMPUTE_BUDGET_ID: Address =
         Address::from_str_const("ComputeBudget111111111111111111111111111111");
 
