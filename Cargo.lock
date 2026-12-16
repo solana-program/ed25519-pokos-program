@@ -762,32 +762,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ed25519-pokos"
-version = "0.1.0"
-dependencies = [
- "curve25519-dalek 5.1.0",
- "num-bigint 0.5.1",
- "p3-air",
- "p3-challenger",
- "p3-commit",
- "p3-dft",
- "p3-field",
- "p3-fri",
- "p3-keccak",
- "p3-koala-bear",
- "p3-matrix",
- "p3-merkle-tree",
- "p3-symmetric",
- "p3-uni-stark",
- "rand 0.10.4",
- "sha2 0.11.3",
- "solana-ed25519",
- "solana-ed25519-pokos-air",
- "wincode",
- "zeroize",
-]
-
-[[package]]
 name = "educe"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2566,6 +2540,32 @@ dependencies = [
  "solana-instruction 4.0.0",
  "solana-program-error",
  "wincode",
+]
+
+[[package]]
+name = "solana-ed25519-pokos-prover"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek 5.1.0",
+ "num-bigint 0.5.1",
+ "p3-air",
+ "p3-challenger",
+ "p3-commit",
+ "p3-dft",
+ "p3-field",
+ "p3-fri",
+ "p3-keccak",
+ "p3-koala-bear",
+ "p3-matrix",
+ "p3-merkle-tree",
+ "p3-symmetric",
+ "p3-uni-stark",
+ "rand 0.10.4",
+ "sha2 0.11.3",
+ "solana-ed25519",
+ "solana-ed25519-pokos-air",
+ "wincode",
+ "zeroize",
 ]
 
 [[package]]

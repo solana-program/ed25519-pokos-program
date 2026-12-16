@@ -27,7 +27,7 @@
 //! # Quick start
 //!
 //! ```rust,ignore
-//! use ed25519_pokos::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
+//! use solana_ed25519_pokos_prover::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
 //!
 //! let seed: Seed = [7_u8; 32];
 //! let context: Context = [0_u8; 32];

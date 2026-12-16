@@ -4,7 +4,7 @@ fn main() -> std::io::Result<()> {
     let path = std::env::args()
         .nth(1)
         .expect("usage: export_periodic <path>");
-    let bytes = ed25519_pokos::export_periodic_columns();
+    let bytes = solana_ed25519_pokos_prover::export_periodic_columns();
     std::fs::write(&path, &bytes)?;
     println!("wrote {} bytes to {path}", bytes.len());
     Ok(())

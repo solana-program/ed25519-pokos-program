@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::time::Instant;
 
-use ed25519_pokos::{
+use solana_ed25519_pokos_prover::{
     Context, Seed, TRACE_COLS, TRACE_ROWS, deserialize_proof, gen_pokos, public_key,
     serialize_proof, verify_pokos,
 };

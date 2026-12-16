@@ -9,7 +9,7 @@ over several transactions and keeps the state between them in the proof buffer a
 
 | Crate | Role |
 | --- | --- |
-| `prover/` | The prover and an off-chain verifier of the proof (`ed25519-pokos`).  See its README. |
+| `prover/` | The prover and an off-chain verifier of the proof (`solana-ed25519-pokos-prover`).  See its README. |
 | `air/` | The AIR (trace layout, constraints, public values), shared with the prover. |
 | `interface/` | Instructions, account state, errors, and client-side instruction builders. |
 | `verifier/` | The staged verifier: the FRI opening and the AIR check, cut into steps. |

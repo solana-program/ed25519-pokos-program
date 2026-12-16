@@ -109,7 +109,7 @@ fn run() {
     );
 
     println!("\n== periodic columns at the out-of-domain point ==");
-    let bytes = ed25519_pokos::export_periodic_columns();
+    let bytes = solana_ed25519_pokos_prover::export_periodic_columns();
     let sparse = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
     let table = &bytes[4 + 8 * sparse..];
     // Each field of a point is stored as 32 bytes, i.e. 64 nibbles; D appears once and X, Y

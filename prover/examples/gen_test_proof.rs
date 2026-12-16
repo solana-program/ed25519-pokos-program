@@ -3,7 +3,9 @@
 
 use std::error::Error;
 
-use ed25519_pokos::{Context, Seed, gen_pokos, public_key, serialize_proof, verify_pokos};
+use solana_ed25519_pokos_prover::{
+    Context, Seed, gen_pokos, public_key, serialize_proof, verify_pokos,
+};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args()
