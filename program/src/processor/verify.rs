@@ -6,7 +6,7 @@ use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::VERIFY_STEPS;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
-    BufferStatus, ProofBufferMut, ProofContextState, SCRATCH_LEN,
+    BufferStatus, ProofBufferHeader, ProofBufferMut, ProofContextState, SCRATCH_LEN,
 };
 use solana_ed25519_pokos_verifier::{proof, staged};
 
@@ -24,9 +24,6 @@ pub(super) fn verify(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     check_buffer_authority(program_id, buffer, buffer_authority)?;
-    if step >= VERIFY_STEPS {
-        return Err(ProofError::UnexpectedStep.into());
-    }
 
     let mut data = buffer.try_borrow_mut()?;
     let ProofBufferMut {
@@ -34,8 +31,37 @@ pub(super) fn verify(
         scratch,
         proof,
     } = read_buffer_mut(&mut data)?;
-    // A step sees the uploaded prefix, which no later write changes.
-    let uploaded = &proof[..header.written()];
+    check_step_is_next(header, step)?;
+    // The last step records the receipt, so its accounts are checked before the costly work.
+    let receipt = if step + 1 == VERIFY_STEPS {
+        Some(empty_context_state(program_id, rest)?)
+    } else {
+        None
+    };
+    let uploaded = uploaded_proof(header, proof, step)?;
+
+    run_verifier_step(&header.statement, scratch, uploaded, step)?;
+
+    header.next_step = (step + 1).to_le_bytes();
+    let Some((state, authority)) = receipt else {
+        header.status = BufferStatus::Verifying as u8;
+        return Ok(());
+    };
+    header.status = BufferStatus::Verified as u8;
+    state
+        .try_borrow_mut()?
+        .copy_from_slice(bytemuck::bytes_of(&ProofContextState::new(
+            *authority.address(),
+            header.statement,
+        )));
+    Ok(())
+}
+
+/// Checks that `step` is the step the buffer's verification is at.
+fn check_step_is_next(header: &ProofBufferHeader, step: u16) -> ProgramResult {
+    if step >= VERIFY_STEPS {
+        return Err(ProofError::UnexpectedStep.into());
+    }
     match header.status() {
         Some(BufferStatus::Uploading) if step == 0 => {}
         Some(BufferStatus::Verifying) => {}
@@ -44,55 +70,51 @@ pub(super) fn verify(
     if header.next_step() != step {
         return Err(ProofError::UnexpectedStep.into());
     }
-    let statement = header.statement;
-    let is_last = step + 1 == VERIFY_STEPS;
-    // The last step records the receipt, so its accounts are checked before the costly work.
-    let context_state = if is_last {
-        let [state, authority, ..] = rest else {
-            return Err(ProgramError::NotEnoughAccountKeys);
-        };
-        check_owner(state, program_id)?;
-        check_writable(state)?;
-        // The authority that may close the receipt must consent to being named.
-        check_signer(authority)?;
-        let state_data = state.try_borrow()?;
-        if state_data.len() != ProofContextState::LEN || state_data.iter().any(|&b| b != 0) {
-            return Err(ProgramError::InvalidAccountData);
-        }
-        drop(state_data);
-        Some((state, authority))
-    } else {
-        None
-    };
-    // The steps from `CLAIMS_STEPS` on read the openings, which come last.
-    if usize::from(step) >= staged::CLAIMS_STEPS {
-        if uploaded.len() != header.proof_len() {
-            return Err(ProofError::ProofIncomplete.into());
-        }
-    } else if uploaded.len() < header.proof_len() && proof::claims_len(uploaded).is_none() {
-        // The earlier steps read the head and the tail: if they are not all uploaded yet,
-        // the proof is incomplete, not malformed.
-        return Err(ProofError::ProofIncomplete.into());
-    }
+    Ok(())
+}
 
-    run_verifier_step(&statement, scratch, uploaded, step)?;
-
-    header.status = BufferStatus::Verifying as u8;
-    header.next_step = (step + 1).to_le_bytes();
-    if !is_last {
-        return Ok(());
-    }
-    header.status = BufferStatus::Verified as u8;
-
-    let Some((state, authority)) = context_state else {
+/// The context state account and its authority, which are the first of `accounts`, after
+/// checking that the account is an empty one of the program and that the authority signs.
+fn empty_context_state<'a>(
+    program_id: &Address,
+    accounts: &'a mut [AccountView],
+) -> Result<(&'a mut AccountView, &'a AccountView), ProgramError> {
+    let [state, authority, ..] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let mut state_data = state.try_borrow_mut()?;
-    state_data.copy_from_slice(bytemuck::bytes_of(&ProofContextState::new(
-        *authority.address(),
-        statement,
-    )));
-    Ok(())
+    check_owner(state, program_id)?;
+    check_writable(state)?;
+    // The authority that may close the receipt must consent to being named.
+    check_signer(authority)?;
+    let data = state.try_borrow()?;
+    if data.len() != ProofContextState::LEN || data.iter().any(|&b| b != 0) {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    drop(data);
+    Ok((state, authority))
+}
+
+/// The uploaded prefix of the proof, which no later write changes, after checking that it
+/// holds what `step` reads.
+fn uploaded_proof<'a>(
+    header: &ProofBufferHeader,
+    proof: &'a [u8],
+    step: u16,
+) -> Result<&'a [u8], ProgramError> {
+    let uploaded = &proof[..header.written()];
+    // The steps from `CLAIMS_STEPS` on read the openings, which come last.  The earlier steps
+    // read the head and the tail: if they are not all uploaded yet, the proof is incomplete,
+    // not malformed.
+    let complete = if usize::from(step) >= staged::CLAIMS_STEPS {
+        uploaded.len() == header.proof_len()
+    } else {
+        uploaded.len() == header.proof_len() || proof::claims_len(uploaded).is_some()
+    };
+    if complete {
+        Ok(uploaded)
+    } else {
+        Err(ProofError::ProofIncomplete.into())
+    }
 }
 
 /// Runs one step of the verification.
