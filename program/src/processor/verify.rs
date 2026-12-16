@@ -6,7 +6,7 @@ use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::VERIFY_STEPS;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
-    BufferStatus, ProofBufferHeader, ProofBufferMut, ProofContextState, SCRATCH_LEN,
+    BufferStatus, MAX_PROOF_LEN, ProofBufferHeader, ProofBufferMut, ProofContextState, SCRATCH_LEN,
 };
 use solana_ed25519_pokos_verifier::{proof, staged};
 
@@ -14,6 +14,7 @@ use super::{check_buffer_authority, check_owner, check_signer, check_writable, r
 
 const _: () = assert!(solana_ed25519_pokos_verifier::scratch::LEN <= SCRATCH_LEN);
 const _: () = assert!(staged::STEPS == VERIFY_STEPS as usize);
+const _: () = assert!(proof::MAX_PROOF_BYTES == MAX_PROOF_LEN);
 
 pub(super) fn verify(
     program_id: &Address,
