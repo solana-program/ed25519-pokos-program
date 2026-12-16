@@ -28,6 +28,7 @@ pub mod error;
 pub mod instruction;
 pub mod proof_data;
 pub mod state;
+pub mod transaction;
 
 use solana_address::Address;
 

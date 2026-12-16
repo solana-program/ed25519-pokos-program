@@ -9,11 +9,13 @@ use solana_account::Account;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
-    ProofInstruction, STEP_COMPUTE_UNIT_LIMIT, STEP_HEAP_BYTES, UploadPlan, VERIFY_STEPS,
-    initialize_proof_buffer, step_compute_unit_limit, upload_and_verify, verify, write_chunk,
-    write_proof,
+    ProofInstruction, VERIFY_STEPS, initialize_proof_buffer, verify, write_chunk,
 };
 use solana_ed25519_pokos_interface::state::{BufferStatus, ProofContextState, proof_buffer_len};
+use solana_ed25519_pokos_interface::transaction::{
+    STEP_COMPUTE_UNIT_LIMIT, STEP_HEAP_BYTES, UploadPlan, step_compute_unit_limit,
+    upload_and_verify, write_proof,
+};
 use solana_ed25519_pokos_verifier::proof::claims_len;
 use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;

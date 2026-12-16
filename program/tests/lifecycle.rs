@@ -7,13 +7,13 @@ use mollusk_svm::result::Check;
 use solana_account::Account;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
-    MAX_CHUNK_LEN, close_context_state, close_proof_buffer, initialize_proof_buffer, verify,
-    write_proof,
+    close_context_state, close_proof_buffer, initialize_proof_buffer, verify,
 };
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
     BufferStatus, PROOF_OFFSET, ProofContextState, proof_buffer_len,
 };
+use solana_ed25519_pokos_interface::transaction::{MAX_CHUNK_LEN, write_proof};
 use solana_instruction::Instruction;
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;

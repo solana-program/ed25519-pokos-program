@@ -33,7 +33,7 @@ over several transactions and keeps the state between them in the proof buffer a
 
 In total that is about 28 transactions: the one that creates the buffer, 26 that upload
 and verify, and the one that closes it.  The transaction size is the 4096 bytes of v1
-transactions (SIMD-0296).  `interface/src/instruction.rs` has the budget arithmetic.
+transactions (SIMD-0296).  `interface/src/transaction.rs` has the budget arithmetic.
 
 ## How the verification is cut up
 
