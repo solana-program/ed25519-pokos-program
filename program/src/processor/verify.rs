@@ -6,13 +6,12 @@ use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::VERIFY_STEPS;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
-    BufferStatus, ProofBufferHeader, ProofContextState, SCRATCH_LEN,
+    BufferStatus, ProofBufferMut, ProofContextState, SCRATCH_LEN,
 };
 use solana_ed25519_pokos_verifier::{proof, staged};
 
 use super::{
-    check_buffer_authority, check_owner, check_signer, check_writable, custom, read_header,
-    write_header,
+    check_buffer_authority, check_owner, check_signer, check_writable, custom, read_buffer_mut,
 };
 
 const _: () = assert!(solana_ed25519_pokos_verifier::scratch::LEN <= SCRATCH_LEN);
@@ -32,7 +31,13 @@ pub(super) fn verify(
     }
 
     let mut data = buffer.try_borrow_mut()?;
-    let header = read_header(&data)?;
+    let ProofBufferMut {
+        header,
+        scratch,
+        proof,
+    } = read_buffer_mut(&mut data)?;
+    // A step sees the uploaded prefix, which no later write changes.
+    let uploaded = &proof[..header.written()];
     match header.status() {
         Some(BufferStatus::Uploading) if step == 0 => {}
         Some(BufferStatus::Verifying) => {}
@@ -42,7 +47,6 @@ pub(super) fn verify(
         return Err(custom(ProofError::UnexpectedStep));
     }
     let statement = header.statement;
-    let written = header.written();
     let is_last = step + 1 == VERIFY_STEPS;
     // The last step records the receipt, so its accounts are checked before the costly work.
     let context_state = if is_last {
@@ -64,24 +68,17 @@ pub(super) fn verify(
     };
     // The steps from `CLAIMS_STEPS` on read the openings, which come last.
     if usize::from(step) >= staged::CLAIMS_STEPS {
-        if written != header.proof_len() {
+        if uploaded.len() != header.proof_len() {
             return Err(custom(ProofError::ProofIncomplete));
         }
-    } else if written < header.proof_len() {
+    } else if uploaded.len() < header.proof_len() && proof::claims_len(uploaded).is_none() {
         // The earlier steps read the head and the tail: if they are not all uploaded yet,
         // the proof is incomplete, not malformed.
-        let uploaded = &data[ProofBufferHeader::LEN + SCRATCH_LEN..][..written];
-        if proof::claims_len(uploaded).is_none() {
-            return Err(custom(ProofError::ProofIncomplete));
-        }
+        return Err(custom(ProofError::ProofIncomplete));
     }
 
-    let (_, rest_of_buffer) = data.split_at_mut(ProofBufferHeader::LEN);
-    let (scratch, proof) = rest_of_buffer.split_at_mut(SCRATCH_LEN);
-    // A step sees the uploaded prefix, which no later write changes.
-    run_verifier_step(&statement, scratch, &proof[..written], step)?;
+    run_verifier_step(&statement, scratch, uploaded, step)?;
 
-    let header = write_header(&mut data);
     header.status = BufferStatus::Verifying as u8;
     header.next_step = (step + 1).to_le_bytes();
     if !is_last {

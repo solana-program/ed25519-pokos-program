@@ -12,7 +12,7 @@ use solana_ed25519_pokos_interface::instruction::{
 };
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
-    BufferStatus, ProofBufferHeader, ProofContextState, SCRATCH_LEN, proof_buffer_len,
+    BufferStatus, PROOF_OFFSET, ProofContextState, proof_buffer_len,
 };
 use solana_instruction::Instruction;
 use solana_program_error::ProgramError;
@@ -20,7 +20,7 @@ use solana_pubkey::Pubkey;
 
 mod common;
 
-use common::{custom, mollusk, owned};
+use common::{custom, header, mollusk, owned, proof_space};
 
 const PROOF_LEN: usize = 2_000;
 
@@ -38,10 +38,6 @@ fn wallet() -> Account {
         owner: Pubkey::default(),
         ..Account::default()
     }
-}
-
-fn header(account: &Account) -> &ProofBufferHeader {
-    bytemuck::from_bytes(&account.data[..ProofBufferHeader::LEN])
 }
 
 struct Fixture {
@@ -117,7 +113,7 @@ fn initialize_rejects_a_dirty_scratch_area() {
     let f = Fixture::new();
     let ix = initialize_proof_buffer(&f.buffer, &f.authority, statement(), PROOF_LEN as u32);
     let mut dirty = owned(proof_buffer_len(PROOF_LEN));
-    dirty.data[ProofBufferHeader::LEN + SCRATCH_LEN - 1] = 1;
+    dirty.data[PROOF_OFFSET - 1] = 1;
     f.run(
         &ix,
         &[(f.buffer, dirty), (f.authority, wallet())],
@@ -162,8 +158,7 @@ fn chunks_land_at_their_offsets() {
     for ix in write_proof(&f.buffer, &f.authority, &proof).iter() {
         accounts = f.run(ix, &accounts, &[Check::success()]).resulting_accounts;
     }
-    let start = ProofBufferHeader::LEN + SCRATCH_LEN;
-    assert_eq!(&accounts[0].1.data[start..], &proof[..]);
+    assert_eq!(proof_space(&accounts[0].1), &proof[..]);
 }
 
 #[test]
@@ -302,6 +297,5 @@ fn a_chunk_of_the_largest_size_is_written() {
     for ix in &writes {
         accounts = f.run(ix, &accounts, &[Check::success()]).resulting_accounts;
     }
-    let start = ProofBufferHeader::LEN + SCRATCH_LEN;
-    assert_eq!(&accounts[0].1.data[start..], &proof[..]);
+    assert_eq!(proof_space(&accounts[0].1), &proof[..]);
 }

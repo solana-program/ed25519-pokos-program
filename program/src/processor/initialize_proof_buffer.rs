@@ -5,10 +5,10 @@ use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
-    BufferStatus, MAX_PROOF_LEN, ProofBufferHeader, SCRATCH_LEN, proof_buffer_len,
+    BufferStatus, MAX_PROOF_LEN, ProofBufferMut, proof_buffer_len,
 };
 
-use super::{check_owner, check_signer, check_writable, custom, write_header};
+use super::{check_owner, check_signer, check_writable, custom};
 
 pub(super) fn initialize_proof_buffer(
     program_id: &Address,
@@ -31,12 +31,14 @@ pub(super) fn initialize_proof_buffer(
     if data.len() != proof_buffer_len(proof_len) {
         return Err(ProgramError::InvalidAccountData);
     }
+    let ProofBufferMut {
+        header, scratch, ..
+    } = ProofBufferMut::split(&mut data).ok_or(ProgramError::InvalidAccountData)?;
     // An account that is not all zeros was initialized already.
-    if data[..ProofBufferHeader::LEN].iter().any(|&b| b != 0) {
+    if bytemuck::bytes_of(header).iter().any(|&b| b != 0) {
         return Err(custom(ProofError::InvalidBufferState));
     }
     // The verifier trusts the scratch area to start as zeros.
-    let scratch = &data[ProofBufferHeader::LEN..ProofBufferHeader::LEN + SCRATCH_LEN];
     if scratch
         .as_chunks::<8>()
         .0
@@ -45,7 +47,6 @@ pub(super) fn initialize_proof_buffer(
     {
         return Err(custom(ProofError::InvalidBufferState));
     }
-    let header = write_header(&mut data);
     header.authority = *authority.address();
     header.statement = statement;
     header.proof_len = (proof_len as u32).to_le_bytes();

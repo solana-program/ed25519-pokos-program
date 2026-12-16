@@ -3,9 +3,9 @@
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::error::ProofError;
-use solana_ed25519_pokos_interface::state::{BufferStatus, ProofBufferHeader, SCRATCH_LEN};
+use solana_ed25519_pokos_interface::state::{BufferStatus, ProofBufferMut};
 
-use super::{check_buffer_authority, custom, read_header, write_header};
+use super::{check_buffer_authority, custom, read_buffer_mut};
 
 pub(super) fn write_proof(
     program_id: &Address,
@@ -19,7 +19,7 @@ pub(super) fn write_proof(
     check_buffer_authority(program_id, buffer, authority)?;
 
     let mut data = buffer.try_borrow_mut()?;
-    let header = read_header(&data)?;
+    let ProofBufferMut { header, proof, .. } = read_buffer_mut(&mut data)?;
     // The proof grows while it is verified: the steps that need the head alone run while the
     // rest is uploaded.  Only the end of what is written is open to change.
     if !matches!(
@@ -35,8 +35,7 @@ pub(super) fn write_proof(
         .checked_add(chunk.len())
         .filter(|&end| end <= header.proof_len())
         .ok_or(custom(ProofError::ChunkOutOfBounds))?;
-    let start = ProofBufferHeader::LEN + SCRATCH_LEN;
-    data[start + offset..start + end].copy_from_slice(chunk);
-    write_header(&mut data).written = (end as u32).to_le_bytes();
+    proof[offset..end].copy_from_slice(chunk);
+    header.written = (end as u32).to_le_bytes();
     Ok(())
 }

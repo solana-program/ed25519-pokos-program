@@ -13,9 +13,7 @@ use solana_ed25519_pokos_interface::instruction::{
     initialize_proof_buffer, step_compute_unit_limit, upload_and_verify, verify, write_chunk,
     write_proof,
 };
-use solana_ed25519_pokos_interface::state::{
-    BufferStatus, ProofBufferHeader, ProofContextState, proof_buffer_len,
-};
+use solana_ed25519_pokos_interface::state::{BufferStatus, ProofContextState, proof_buffer_len};
 use solana_ed25519_pokos_verifier::proof::claims_len;
 use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;
@@ -109,8 +107,7 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
         );
     }
 
-    let header: &ProofBufferHeader =
-        bytemuck::from_bytes(&accounts[0].1.data[..ProofBufferHeader::LEN]);
+    let header = common::header(&accounts[0].1);
     assert_eq!(header.status(), Some(BufferStatus::Verified));
     let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();
     assert_eq!(context.statement, proof.statement);
@@ -289,8 +286,7 @@ fn a_proof_verifies_while_it_is_uploaded() {
     if std::env::var_os("POKOS_UNLIMITED").is_none() {
         assert!(most <= u64::from(STEP_COMPUTE_UNIT_LIMIT));
     }
-    let header: &ProofBufferHeader =
-        bytemuck::from_bytes(&accounts[0].1.data[..ProofBufferHeader::LEN]);
+    let header = common::header(&accounts[0].1);
     assert_eq!(header.status(), Some(BufferStatus::Verified));
     assert_eq!(header.written(), proof.bytes.len());
     let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();

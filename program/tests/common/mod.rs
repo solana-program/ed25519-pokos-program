@@ -8,6 +8,7 @@ use solana_account::Account;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
+use solana_ed25519_pokos_interface::state::{ProofBuffer, ProofBufferHeader};
 use solana_program_error::ProgramError;
 
 #[path = "../../../verifier/tests/common/mod.rs"]
@@ -17,6 +18,16 @@ mod verifier_fixture;
 pub struct Proof {
     pub statement: Ed25519PokosStatement,
     pub bytes: Vec<u8>,
+}
+
+/// The header of the initialized proof buffer `account`.
+pub fn header(account: &Account) -> &ProofBufferHeader {
+    ProofBuffer::try_from_bytes(&account.data).unwrap().header
+}
+
+/// The space of the proof in the initialized proof buffer `account`.
+pub fn proof_space(account: &Account) -> &[u8] {
+    ProofBuffer::try_from_bytes(&account.data).unwrap().proof
 }
 
 pub fn real_proof() -> Proof {

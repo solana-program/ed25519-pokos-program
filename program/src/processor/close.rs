@@ -4,7 +4,7 @@ use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::state::ProofContextState;
 
-use super::{check_owner, check_signer, check_writable, read_header};
+use super::{check_owner, check_signer, check_writable, read_buffer};
 
 /// Moves all lamports of `account` to `destination` and closes `account`.
 fn close_account(account: &mut AccountView, destination: &mut AccountView) -> ProgramResult {
@@ -44,11 +44,9 @@ pub(super) fn close_proof_buffer(
     program_id: &Address,
     accounts: &mut [AccountView],
 ) -> ProgramResult {
-    close_with_authority(
-        program_id,
-        accounts,
-        |data| Ok(read_header(data)?.authority),
-    )
+    close_with_authority(program_id, accounts, |data| {
+        Ok(read_buffer(data)?.header.authority)
+    })
 }
 
 pub(super) fn close_context_state(

@@ -9,7 +9,7 @@ use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::ProofInstruction;
-use solana_ed25519_pokos_interface::state::{ProofBufferHeader, proof_buffer_len};
+use solana_ed25519_pokos_interface::state::{ProofBuffer, ProofBufferMut};
 
 use self::close::{close_context_state, close_proof_buffer};
 use self::initialize_proof_buffer::initialize_proof_buffer;
@@ -63,18 +63,15 @@ pub(super) fn check_signer(account: &AccountView) -> ProgramResult {
     }
 }
 
-/// The header of an initialized buffer, which also checks that the account has the length
-/// the header declares.
-pub(super) fn read_header(data: &[u8]) -> Result<&ProofBufferHeader, ProgramError> {
-    let header_bytes = data
-        .get(..ProofBufferHeader::LEN)
-        .ok_or(ProgramError::InvalidAccountData)?;
-    let header: &ProofBufferHeader =
-        bytemuck::try_from_bytes(header_bytes).map_err(|_| ProgramError::InvalidAccountData)?;
-    if data.len() != proof_buffer_len(header.proof_len()) {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    Ok(header)
+/// The parts of an initialized buffer, which also checks that the account has the length
+/// its header declares.
+pub(super) fn read_buffer(data: &[u8]) -> Result<ProofBuffer<'_>, ProgramError> {
+    ProofBuffer::try_from_bytes(data).ok_or(ProgramError::InvalidAccountData)
+}
+
+/// The parts of an initialized buffer to write to, with the check of [`read_buffer`].
+pub(super) fn read_buffer_mut(data: &mut [u8]) -> Result<ProofBufferMut<'_>, ProgramError> {
+    ProofBufferMut::try_from_bytes(data).ok_or(ProgramError::InvalidAccountData)
 }
 
 /// Checks that `buffer` is a writable buffer of the program and that `authority`, which
@@ -87,13 +84,8 @@ pub(super) fn check_buffer_authority(
     check_owner(buffer, program_id)?;
     check_writable(buffer)?;
     check_signer(authority)?;
-    if read_header(&buffer.try_borrow()?)?.authority != *authority.address() {
+    if read_buffer(&buffer.try_borrow()?)?.header.authority != *authority.address() {
         return Err(ProgramError::IncorrectAuthority);
     }
     Ok(())
-}
-
-pub(super) fn write_header(data: &mut [u8]) -> &mut ProofBufferHeader {
-    // The header has alignment 1 and the length was checked by `read_header`.
-    bytemuck::from_bytes_mut(&mut data[..ProofBufferHeader::LEN])
 }
