@@ -10,6 +10,9 @@
 //! state lives in the first bytes of the heap instead, which the runtime zeroes, the way the
 //! bump allocator of `pinocchio` keeps its cursor there.  The program runs on one thread.
 
+// The sums here are addresses within the heap, whose bounds the caller of `new` vouches for.
+#![allow(clippy::arithmetic_side_effects)]
+
 use core::alloc::{GlobalAlloc, Layout};
 use core::mem::size_of;
 use core::ptr::{NonNull, null_mut};

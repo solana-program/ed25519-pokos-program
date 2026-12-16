@@ -4,6 +4,8 @@
 //! itself is in the verifier crate.  This crate checks accounts, keeps the proof buffer's
 //! state machine and moves lamports.
 
+#![deny(clippy::arithmetic_side_effects)]
+
 extern crate alloc;
 
 #[cfg(any(target_os = "solana", test))]

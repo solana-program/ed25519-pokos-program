@@ -99,7 +99,7 @@ pub const PROOF_OFFSET: usize = ProofBufferHeader::LEN + SCRATCH_LEN;
 
 /// Byte length of a proof buffer account for a proof of `proof_len` bytes.
 pub const fn proof_buffer_len(proof_len: usize) -> usize {
-    PROOF_OFFSET + proof_len
+    PROOF_OFFSET.saturating_add(proof_len)
 }
 
 /// The data of a proof buffer account, as its three parts.

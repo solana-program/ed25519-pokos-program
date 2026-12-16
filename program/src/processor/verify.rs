@@ -3,7 +3,7 @@
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::error::ProofError;
-use solana_ed25519_pokos_interface::instruction::VERIFY_STEPS;
+use solana_ed25519_pokos_interface::instruction::{LAST_STEP, VERIFY_STEPS};
 use solana_ed25519_pokos_interface::proof_data::Ed25519PokosStatement;
 use solana_ed25519_pokos_interface::state::{
     BufferStatus, MAX_PROOF_LEN, ProofBufferHeader, ProofBufferMut, ProofContextState, SCRATCH_LEN,
@@ -35,7 +35,7 @@ pub(super) fn verify(
     } = read_buffer_mut(&mut data)?;
     check_step_is_next(header, step)?;
     // The last step records the receipt, so its accounts are checked before the costly work.
-    let receipt = if step + 1 == VERIFY_STEPS {
+    let receipt = if step == LAST_STEP {
         Some(empty_context_state(program_id, rest)?)
     } else {
         None
@@ -44,7 +44,7 @@ pub(super) fn verify(
 
     run_verifier_step(&header.statement, scratch, uploaded, step)?;
 
-    header.next_step = (step + 1).to_le_bytes();
+    header.next_step = step.saturating_add(1).to_le_bytes();
     let Some((state, authority)) = receipt else {
         header.status = BufferStatus::Verifying as u8;
         return Ok(());

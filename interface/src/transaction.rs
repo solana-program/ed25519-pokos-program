@@ -63,14 +63,14 @@ mod builders {
     use solana_instruction::Instruction;
 
     use super::*;
-    use crate::instruction::{verify, write_chunk};
+    use crate::instruction::{LAST_STEP, verify, write_chunk};
 
     /// The instructions that write `proof` into `buffer`, a chunk each, to send in order.
     pub fn write_proof(buffer: &Address, authority: &Address, proof: &[u8]) -> Vec<Instruction> {
-        proof
-            .chunks(MAX_CHUNK_LEN)
-            .enumerate()
-            .map(|(i, chunk)| write_chunk(buffer, authority, i * MAX_CHUNK_LEN, chunk))
+        (0..proof.len())
+            .step_by(MAX_CHUNK_LEN)
+            .zip(proof.chunks(MAX_CHUNK_LEN))
+            .map(|(offset, chunk)| write_chunk(buffer, authority, offset, chunk))
             .collect()
     }
 
@@ -121,12 +121,11 @@ mod builders {
     ) -> Vec<Vec<Instruction>> {
         (0..VERIFY_STEPS)
             .map(|step| {
-                let last = step + 1 == VERIFY_STEPS;
                 verify_step(
                     buffer,
                     buffer_authority,
                     step,
-                    last.then_some((context_state, context_state_authority)),
+                    (step == LAST_STEP).then_some((context_state, context_state_authority)),
                 )
             })
             .collect()
@@ -164,44 +163,32 @@ mod builders {
                 proof.len()
             }
         };
-        let steps = usize::from(VERIFY_STEPS);
-        let (mut written, mut step) = (0, 0);
+        let mut steps = (0..VERIFY_STEPS).peekable();
+        let mut written = 0;
         let mut transactions = Vec::new();
-        while step < steps {
-            let step_ix = |step: usize| {
-                let last = step + 1 == steps;
-                verify_step(
-                    buffer,
-                    buffer_authority,
-                    step as u16,
-                    last.then_some((context_state, context_state_authority)),
-                )
-            };
-            let remaining = proof.len() - written;
-            let mut ixs = Vec::new();
-            let fused = remaining.min(MAX_FUSED_CHUNK_LEN);
-            if written + fused >= needs(step) {
-                // Writes the rest of what the step needs, or nothing, and runs the step.
-                if fused > 0 {
-                    ixs.push(write_chunk(
-                        buffer,
-                        buffer_authority,
-                        written,
-                        &proof[written..written + fused],
-                    ));
-                    written += fused;
-                }
-                ixs.extend(step_ix(step));
-                step += 1;
+        while let Some(&step) = steps.peek() {
+            let rest = &proof[written..];
+            let fused = rest.len().min(MAX_FUSED_CHUNK_LEN);
+            // The step runs if a chunk that leaves room for it brings what it reads.
+            let runs_step = written.saturating_add(fused) >= needs(usize::from(step));
+            let chunk = if runs_step {
+                &rest[..fused]
             } else {
-                let plain = remaining.min(MAX_CHUNK_LEN);
-                ixs.push(write_chunk(
+                &rest[..rest.len().min(MAX_CHUNK_LEN)]
+            };
+            let mut ixs = Vec::new();
+            if !chunk.is_empty() {
+                ixs.push(write_chunk(buffer, buffer_authority, written, chunk));
+                written = written.saturating_add(chunk.len());
+            }
+            if runs_step {
+                ixs.extend(verify_step(
                     buffer,
                     buffer_authority,
-                    written,
-                    &proof[written..written + plain],
+                    step,
+                    (step == LAST_STEP).then_some((context_state, context_state_authority)),
                 ));
-                written += plain;
+                steps.next();
             }
             transactions.push(ixs);
         }

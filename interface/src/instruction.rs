@@ -38,6 +38,9 @@ use crate::proof_data::Ed25519PokosStatement;
 /// The number of verification steps: step `0` to step `VERIFY_STEPS - 1`.
 pub const VERIFY_STEPS: u16 = 17;
 
+/// The last verification step, which records the receipt.
+pub const LAST_STEP: u16 = VERIFY_STEPS - 1;
+
 /// The instructions of the program.  The first byte of the instruction data is the
 /// discriminator, which is the position of the instruction here; the data of the instruction
 /// follows it.
