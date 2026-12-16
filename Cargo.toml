@@ -4,7 +4,7 @@ resolver = "2"
 
 [workspace.package]
 authors = ["Anza Maintainers <maintainers@anza.xyz>"]
-repository = "https://github.com/anza-xyz/ed25519-pokos-program"
+repository = "https://github.com/solana-program/ed25519-pokos-program"
 homepage = "https://anza.xyz/"
 license = "Apache-2.0"
 edition = "2024"
