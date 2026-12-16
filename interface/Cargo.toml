@@ -15,12 +15,17 @@ rustdoc-args = ["--cfg=docsrs"]
 
 [features]
 # Off-chain helpers: instruction builders.  The program only reads instructions.
-alloc = ["dep:solana-instruction", "wincode/alloc"]
+alloc = [
+    "dep:solana-instruction",
+    "dep:solana-system-interface",
+    "wincode/alloc",
+]
 
 [dependencies]
 solana-address = { workspace = true, features = ["copy", "decode", "wincode"] }
 solana-instruction = { workspace = true, optional = true }
 solana-program-error = { workspace = true }
+solana-system-interface = { workspace = true, optional = true, features = ["wincode"] }
 wincode = { workspace = true }
 
 [dev-dependencies]

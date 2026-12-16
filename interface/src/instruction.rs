@@ -3,9 +3,10 @@
 //! The life of a proof, as the instructions follow it:
 //!
 //! 1. The client creates the proof buffer account with the System Program, owned by this
-//!    program and sized by [`proof_buffer_len`](crate::state::proof_buffer_len), and sends [`InitializeProofBuffer`] in the
-//!    same transaction.  Account creation and initialization must share a transaction:
-//!    otherwise another party can initialize the account first.
+//!    program and sized by [`proof_buffer_len`](crate::state::proof_buffer_len), and sends
+//!    [`InitializeProofBuffer`] in the same transaction ([`create_proof_buffer`] builds
+//!    both).  Account creation and initialization must share a transaction: otherwise
+//!    another party can initialize the account first.
 //! 2. The client writes the proof with [`WriteProof`], a chunk of at most [`MAX_CHUNK_LEN`]
 //!    bytes per transaction, front to back: a chunk begins where the written part ends.  The
 //!    proof is in the upload layout of the verifier, which puts what the first steps read, the
@@ -136,10 +137,12 @@ mod builders {
 
     use solana_address::Address;
     use solana_instruction::{AccountMeta, Instruction};
+    use solana_system_interface::instruction::create_account;
     use wincode::config::DefaultConfig;
 
     use super::*;
     use crate::ID;
+    use crate::state::{ProofContextState, proof_buffer_len};
 
     /// The instruction data: the discriminator, then `data`, then `tail` as it is.
     fn encode<D: SchemaWrite<DefaultConfig, Src = D>>(
@@ -182,6 +185,48 @@ mod builders {
                 AccountMeta::new(*buffer, false),
                 AccountMeta::new_readonly(*authority, true),
             ],
+        )
+    }
+
+    /// The instructions that create `buffer` and initialize it for a proof of `proof_len`
+    /// bytes, in order: the System Program's `CreateAccount`, paid by `payer`, then
+    /// [`initialize_proof_buffer`].  They must share a transaction, or another party can
+    /// initialize the account first.  `lamports` is the rent-exempt minimum for
+    /// [`proof_buffer_len`] bytes.  `payer`, `buffer` and `authority` sign.
+    pub fn create_proof_buffer(
+        payer: &Address,
+        buffer: &Address,
+        authority: &Address,
+        lamports: u64,
+        statement: Ed25519PokosStatement,
+        proof_len: u32,
+    ) -> [Instruction; 2] {
+        [
+            create_account(
+                payer,
+                buffer,
+                lamports,
+                proof_buffer_len(proof_len as usize) as u64,
+                &ID,
+            ),
+            initialize_proof_buffer(buffer, authority, statement, proof_len),
+        ]
+    }
+
+    /// The System Program instruction that creates the empty `context_state` account the
+    /// last verification step fills in, paid by `payer`.  `lamports` is the rent-exempt
+    /// minimum for [`ProofContextState::LEN`] bytes.  `payer` and `context_state` sign.
+    pub fn create_context_state(
+        payer: &Address,
+        context_state: &Address,
+        lamports: u64,
+    ) -> Instruction {
+        create_account(
+            payer,
+            context_state,
+            lamports,
+            ProofContextState::LEN as u64,
+            &ID,
         )
     }
 
@@ -265,7 +310,8 @@ mod builders {
 
 #[cfg(feature = "alloc")]
 pub use builders::{
-    close_context_state, close_proof_buffer, initialize_proof_buffer, verify, write_chunk,
+    close_context_state, close_proof_buffer, create_context_state, create_proof_buffer,
+    initialize_proof_buffer, verify, write_chunk,
 };
 
 #[cfg(all(test, feature = "alloc"))]
@@ -311,7 +357,7 @@ mod tests {
         assert_eq!(
             wincode::deserialize_exact(&ix.data[1..]).ok(),
             Some(InitializeProofBufferData {
-                statement,
+                statement: statement.clone(),
                 proof_len: 65_000
             })
         );
@@ -323,6 +369,24 @@ mod tests {
 
         let ix = verify(&buffer, &authority, 3, None);
         assert_eq!(ix.data, [3, 3, 0]);
+
+        let payer = Address::new_from_array([5; 32]);
+        let [create, initialize] =
+            create_proof_buffer(&payer, &buffer, &authority, 42, statement.clone(), 65_000);
+        assert_eq!(
+            create,
+            solana_system_interface::instruction::create_account(
+                &payer,
+                &buffer,
+                42,
+                crate::state::proof_buffer_len(65_000) as u64,
+                &crate::ID
+            )
+        );
+        assert_eq!(
+            initialize,
+            initialize_proof_buffer(&buffer, &authority, statement.clone(), 65_000)
+        );
 
         let destination = Address::new_from_array([4; 32]);
         assert_eq!(

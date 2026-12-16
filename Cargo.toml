@@ -59,6 +59,7 @@ solana-address = "2"
 solana-account = "5"
 solana-instruction = "4"
 solana-program-error = { version = "3", default-features = false }
+solana-system-interface = { version = "3.3", default-features = false }
 
 # Testing
 mollusk-svm = "0.18"
