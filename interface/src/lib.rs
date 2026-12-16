@@ -22,6 +22,7 @@
 //! [`ed25519-pokos`]: https://github.com/solana-program/ed25519-pokos-program/tree/main/prover
 //! [`ZK ElGamal proof`]: https://github.com/solana-program/zk-elgamal-proof
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
 pub mod error;

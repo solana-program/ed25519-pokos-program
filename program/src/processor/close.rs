@@ -3,6 +3,7 @@
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
 use solana_ed25519_pokos_interface::state::ProofContextState;
+use wincode::ZeroCopy;
 
 use super::{check_owner, check_signer, check_writable, read_buffer};
 
@@ -53,8 +54,8 @@ pub(super) fn close_context_state(
     accounts: &mut [AccountView],
 ) -> ProgramResult {
     close_with_authority(program_id, accounts, |data| {
-        ProofContextState::try_from_bytes(data)
+        ProofContextState::from_bytes(data)
             .map(|state| state.context_state_authority)
-            .ok_or(ProgramError::InvalidAccountData)
+            .map_err(|_| ProgramError::InvalidAccountData)
     })
 }

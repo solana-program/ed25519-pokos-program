@@ -55,7 +55,7 @@ pub const FUSED_EXTRA: usize = 32 + 2 * 8 + 10 + 2 * 32 + 4 + 36;
 /// The most proof bytes a transaction carries when it also runs a verification step.
 pub const MAX_FUSED_CHUNK_LEN: usize = MAX_CHUNK_LEN - FUSED_EXTRA;
 
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 mod builders {
     use alloc::vec::Vec;
 
@@ -209,16 +209,22 @@ mod builders {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub use builders::{UploadPlan, upload_and_verify, verify_step, verify_steps, write_proof};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "std")]
-    use crate::instruction::ProofInstruction;
+    #[cfg(feature = "alloc")]
+    use crate::instruction::{ProofInstruction, VerifyData, WriteProofData};
 
-    #[cfg(feature = "std")]
+    /// The instruction and its data, as the program reads them.
+    #[cfg(feature = "alloc")]
+    fn decode(data: &[u8]) -> (ProofInstruction, &[u8]) {
+        (wincode::deserialize_exact(&data[..1]).unwrap(), &data[1..])
+    }
+
+    #[cfg(feature = "alloc")]
     #[test]
     fn every_step_asks_for_the_budget_it_needs() {
         use solana_address::Address;
@@ -241,14 +247,16 @@ mod tests {
             );
             let last = i + 1 == steps.len();
             assert_eq!(ixs[2].accounts.len(), if last { 4 } else { 2 });
+            let (instruction, data) = decode(&ixs[2].data);
+            assert_eq!(instruction, ProofInstruction::Verify);
             assert_eq!(
-                ProofInstruction::unpack(&ixs[2].data),
-                Some(ProofInstruction::Verify { step: i as u16 })
+                wincode::deserialize_exact(data).ok(),
+                Some(VerifyData { step: i as u16 })
             );
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "alloc")]
     #[test]
     fn the_upload_schedule_writes_in_order_and_runs_the_steps_in_order() {
         use alloc::vec::Vec;
@@ -270,13 +278,16 @@ mod tests {
             let mut writes = 0;
             let mut steps = 0;
             for ix in ixs.iter().filter(|ix| ix.program_id == crate::ID) {
-                match ProofInstruction::unpack(&ix.data).unwrap() {
-                    ProofInstruction::WriteProof { offset, data } => {
+                match decode(&ix.data) {
+                    (ProofInstruction::WriteProof, data) => {
+                        let (head, chunk) = data.split_at(WriteProofData::LEN);
+                        let WriteProofData { offset } = wincode::deserialize_exact(head).unwrap();
                         assert_eq!(offset as usize, written);
-                        written += data.len();
-                        writes += data.len();
+                        written += chunk.len();
+                        writes += chunk.len();
                     }
-                    ProofInstruction::Verify { step } => {
+                    (ProofInstruction::Verify, data) => {
+                        let VerifyData { step } = wincode::deserialize_exact(data).unwrap();
                         assert_eq!(step, next_step);
                         // A step has what it reads.
                         let needs = if usize::from(step) < plan.claims_steps {
@@ -288,7 +299,7 @@ mod tests {
                         next_step += 1;
                         steps += 1;
                     }
-                    other => panic!("unexpected {other:?}"),
+                    (other, _) => panic!("unexpected {other:?}"),
                 }
             }
             // A transaction that runs a step carries less, to leave room for the step.

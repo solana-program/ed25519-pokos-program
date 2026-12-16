@@ -196,6 +196,32 @@ fn a_step_out_of_order_or_range_is_rejected() {
 }
 
 #[test]
+fn malformed_instruction_data_is_rejected() {
+    let f = Fixture::new();
+    let accounts = f.initialized();
+    // No discriminator, an unknown one, data after an instruction that takes none, a step
+    // of one byte, a statement cut short, and a write without a whole offset.
+    for data in [
+        &[][..],
+        &[9],
+        &[0, 0],
+        &[4, 0],
+        &[3, 1],
+        &[3, 0, 0, 0],
+        &[1, 0, 0],
+        &[2, 0, 0, 0],
+    ] {
+        let mut ix = verify(&f.buffer, &f.authority, 0, None);
+        ix.data = data.to_vec();
+        f.run(
+            &ix,
+            &accounts,
+            &[Check::err(ProgramError::InvalidInstructionData)],
+        );
+    }
+}
+
+#[test]
 fn close_returns_lamports_to_the_destination() {
     let f = Fixture::new();
     let mut accounts = f.initialized();
@@ -226,8 +252,8 @@ fn context_state_closes_only_for_its_authority() {
     let state = Address::new_unique();
     let destination = Address::new_unique();
     let mut account = owned(ProofContextState::LEN);
-    let record = ProofContextState::new(f.authority.to_bytes().into(), statement());
-    account.data.copy_from_slice(bytemuck::bytes_of(&record));
+    let record = ProofContextState::new(f.authority, statement());
+    account.data = wincode::serialize(&record).unwrap();
 
     let ix = close_context_state(&state, &destination, &f.authority);
     let accounts = [

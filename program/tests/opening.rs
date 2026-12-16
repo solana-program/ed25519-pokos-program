@@ -10,7 +10,7 @@ use solana_address::Address;
 use solana_ed25519_pokos_interface::ID;
 use solana_ed25519_pokos_interface::error::ProofError;
 use solana_ed25519_pokos_interface::instruction::{
-    ProofInstruction, VERIFY_STEPS, initialize_proof_buffer, verify, write_chunk,
+    ProofInstruction, VERIFY_STEPS, VerifyData, initialize_proof_buffer, verify, write_chunk,
 };
 use solana_ed25519_pokos_interface::state::{BufferStatus, ProofContextState, proof_buffer_len};
 use solana_ed25519_pokos_interface::transaction::{
@@ -20,6 +20,7 @@ use solana_ed25519_pokos_interface::transaction::{
 use solana_ed25519_pokos_verifier::proof::claims_len;
 use solana_ed25519_pokos_verifier::staged;
 use solana_program_error::ProgramError;
+use wincode::ZeroCopy;
 
 mod common;
 
@@ -52,7 +53,7 @@ fn initialized(mollusk: &Mollusk, proof: &Proof) -> (Address, Address, Vec<(Addr
     let init = initialize_proof_buffer(
         &buffer,
         &authority,
-        proof.statement,
+        proof.statement.clone(),
         proof.bytes.len() as u32,
     );
     accounts = mollusk
@@ -111,7 +112,7 @@ fn a_real_proof_verifies_within_one_transaction_per_step() {
 
     let header = common::header(&accounts[0].1);
     assert_eq!(header.status(), Some(BufferStatus::Verified));
-    let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();
+    let context = ProofContextState::from_bytes(&accounts[2].1.data).unwrap();
     assert_eq!(context.statement, proof.statement);
     assert_eq!(context.context_state_authority.as_ref(), authority.as_ref());
 }
@@ -223,7 +224,7 @@ fn a_proof_verifies_while_it_is_uploaded() {
     let init = initialize_proof_buffer(
         &buffer,
         &authority,
-        proof.statement,
+        proof.statement.clone(),
         proof.bytes.len() as u32,
     );
     accounts = mollusk
@@ -261,8 +262,10 @@ fn a_proof_verifies_while_it_is_uploaded() {
         // that share it must fit the same budget.
         let step = ours
             .iter()
-            .find_map(|ix| match ProofInstruction::unpack(&ix.data) {
-                Some(ProofInstruction::Verify { step }) => Some(step),
+            .find_map(|ix| match wincode::deserialize_exact(&ix.data[..1]) {
+                Ok(ProofInstruction::Verify) => wincode::deserialize_exact(&ix.data[1..])
+                    .ok()
+                    .map(|VerifyData { step }| step),
                 _ => None,
             });
         if let Some(step) = step {
@@ -291,7 +294,7 @@ fn a_proof_verifies_while_it_is_uploaded() {
     let header = common::header(&accounts[0].1);
     assert_eq!(header.status(), Some(BufferStatus::Verified));
     assert_eq!(header.written(), proof.bytes.len());
-    let context = ProofContextState::try_from_bytes(&accounts[2].1.data).unwrap();
+    let context = ProofContextState::from_bytes(&accounts[2].1.data).unwrap();
     assert_eq!(context.statement, proof.statement);
 }
 

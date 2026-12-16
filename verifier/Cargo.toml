@@ -28,7 +28,7 @@ p3-util = { workspace = true }
 # cannot link.  Compiling the instrumentation out removes the reference.
 spin = { version = "0.10", default-features = false, features = ["mutex", "spin_mutex"] }
 tracing = { version = "0.1", default-features = false, features = ["max_level_off", "release_max_level_off"] }
-wincode = { workspace = true }
+wincode = { workspace = true, features = ["alloc"] }
 rand = { version = "0.10.2", default-features = false, features = ["std_rng"] }
 
 # The hasher calls the keccak syscall on chain.

@@ -9,6 +9,7 @@ use solana_ed25519_pokos_interface::state::{
     BufferStatus, MAX_PROOF_LEN, ProofBufferHeader, ProofBufferMut, ProofContextState, SCRATCH_LEN,
 };
 use solana_ed25519_pokos_verifier::{proof, staged};
+use wincode::ZeroCopy;
 
 use super::{check_buffer_authority, check_owner, check_signer, check_writable, read_buffer_mut};
 
@@ -49,12 +50,10 @@ pub(super) fn verify(
         return Ok(());
     };
     header.status = BufferStatus::Verified as u8;
-    state
-        .try_borrow_mut()?
-        .copy_from_slice(bytemuck::bytes_of(&ProofContextState::new(
-            *authority.address(),
-            header.statement,
-        )));
+    let mut data = state.try_borrow_mut()?;
+    *ProofContextState::from_bytes_mut(&mut data)
+        .map_err(|_| ProgramError::InvalidAccountData)? =
+        ProofContextState::new(*authority.address(), header.statement.clone());
     Ok(())
 }
 

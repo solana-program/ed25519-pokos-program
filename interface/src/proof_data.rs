@@ -1,7 +1,7 @@
 //! The statement a proof certifies, and the kinds of proof a context state can hold.
 
-use bytemuck_derive::{Pod, Zeroable};
 use solana_address::Address;
+use wincode::{SchemaRead, SchemaWrite};
 
 /// Byte length of the commitment to the seed: a SHA-512 digest.
 pub const COMMIT_OF_SEED_LEN: usize = 64;
@@ -36,7 +36,8 @@ impl ProofType {
 /// program calls the public part of a proof; this crate calls the third field the
 /// `context` as well, because the prover does.  It is the bytes a proof is bound to, for
 /// example a hash of the post-quantum public key that takes over the account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+#[wincode(assert_zero_copy)]
 #[repr(C)]
 pub struct Ed25519PokosStatement {
     /// `SHA512("ed25519-pokos/commit/v1" || seed)`, zero-padded label first.

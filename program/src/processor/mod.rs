@@ -7,8 +7,13 @@ mod write_proof;
 
 use pinocchio::error::ProgramError;
 use pinocchio::{AccountView, Address, ProgramResult};
-use solana_ed25519_pokos_interface::instruction::ProofInstruction;
+use solana_ed25519_pokos_interface::instruction::{
+    InitializeProofBufferData, ProofInstruction, VerifyData, WriteProofData,
+};
 use solana_ed25519_pokos_interface::state::{ProofBuffer, ProofBufferMut};
+
+use wincode::SchemaRead;
+use wincode::config::DefaultConfig;
 
 use self::close::{close_context_state, close_proof_buffer};
 use self::initialize_proof_buffer::initialize_proof_buffer;
@@ -20,18 +25,44 @@ pub fn process_instruction(
     accounts: &mut [AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    match ProofInstruction::unpack(data).ok_or(ProgramError::InvalidInstructionData)? {
-        ProofInstruction::InitializeProofBuffer {
-            statement,
-            proof_len,
-        } => initialize_proof_buffer(program_id, accounts, statement, proof_len as usize),
-        ProofInstruction::WriteProof { offset, data } => {
-            write_proof(program_id, accounts, offset as usize, &data)
+    let (discriminator, data) = data
+        .split_first()
+        .ok_or(ProgramError::InvalidInstructionData)?;
+    match read_data(core::slice::from_ref(discriminator))? {
+        ProofInstruction::InitializeProofBuffer => {
+            let InitializeProofBufferData {
+                statement,
+                proof_len,
+            } = read_data(data)?;
+            initialize_proof_buffer(program_id, accounts, statement, proof_len as usize)
         }
-        ProofInstruction::Verify { step } => verify(program_id, accounts, step),
-        ProofInstruction::CloseProofBuffer => close_proof_buffer(program_id, accounts),
-        ProofInstruction::CloseContextState => close_context_state(program_id, accounts),
+        ProofInstruction::WriteProof => {
+            let (head, chunk) = data
+                .split_at_checked(WriteProofData::LEN)
+                .ok_or(ProgramError::InvalidInstructionData)?;
+            let WriteProofData { offset } = read_data(head)?;
+            write_proof(program_id, accounts, offset as usize, chunk)
+        }
+        ProofInstruction::Verify => {
+            let VerifyData { step } = read_data(data)?;
+            verify(program_id, accounts, step)
+        }
+        ProofInstruction::CloseProofBuffer => {
+            read_data::<()>(data)?;
+            close_proof_buffer(program_id, accounts)
+        }
+        ProofInstruction::CloseContextState => {
+            read_data::<()>(data)?;
+            close_context_state(program_id, accounts)
+        }
     }
+}
+
+/// Reads all of `data` as a `T`.
+fn read_data<'a, T: SchemaRead<'a, DefaultConfig, Dst = T>>(
+    data: &'a [u8],
+) -> Result<T, ProgramError> {
+    wincode::deserialize_exact(data).map_err(|_| ProgramError::InvalidInstructionData)
 }
 
 fn check_owner(account: &AccountView, program_id: &Address) -> ProgramResult {

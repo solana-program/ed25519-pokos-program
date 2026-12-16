@@ -3,8 +3,8 @@
 //! Every layout is a plain sequence of bytes with alignment 1, so that an account's data
 //! reads as the struct without copying.  Integers are little-endian.
 
-use bytemuck_derive::{Pod, Zeroable};
 use solana_address::Address;
+use wincode::{SchemaRead, SchemaWrite, ZeroCopy};
 
 use crate::proof_data::{Ed25519PokosStatement, ProofType};
 
@@ -45,7 +45,8 @@ impl BufferStatus {
 ///
 /// The scratch area is where the verification keeps what its steps pass on to one another.
 /// Its layout is the verifier's, and the program zeroes it when the buffer is initialized.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+#[wincode(assert_zero_copy)]
 #[repr(C)]
 pub struct ProofBufferHeader {
     /// The authority that writes the proof and closes the buffer.
@@ -118,7 +119,7 @@ impl<'a> ProofBuffer<'a> {
     pub fn try_from_bytes(data: &'a [u8]) -> Option<Self> {
         let (header, rest) = data.split_at_checked(ProofBufferHeader::LEN)?;
         let (scratch, proof) = rest.split_at_checked(SCRATCH_LEN)?;
-        let header: &ProofBufferHeader = bytemuck::try_from_bytes(header).ok()?;
+        let header = ProofBufferHeader::from_bytes(header).ok()?;
         (proof.len() == header.proof_len()).then_some(Self {
             header,
             scratch,
@@ -145,7 +146,7 @@ impl<'a> ProofBufferMut<'a> {
         let (header, rest) = data.split_at_mut_checked(ProofBufferHeader::LEN)?;
         let (scratch, proof) = rest.split_at_mut_checked(SCRATCH_LEN)?;
         Some(Self {
-            header: bytemuck::try_from_bytes_mut(header).ok()?,
+            header: ProofBufferHeader::from_bytes_mut(header).ok()?,
             scratch,
             proof,
         })
@@ -168,7 +169,8 @@ pub const MAX_PROOF_LEN: usize = 1 << 20;
 /// layout this is.  It is the receipt other programs check: the account is owned by this
 /// program, holds [`ProofType::Ed25519Pokos`], and states what was proven.  It mirrors
 /// `ProofContextState` of the ZK ElGamal proof program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+#[wincode(assert_zero_copy)]
 #[repr(C)]
 pub struct ProofContextState {
     /// The authority that can close the account.
@@ -195,10 +197,5 @@ impl ProofContextState {
     /// The proof type, or `None` for a tag this crate does not know.
     pub fn proof_type(&self) -> Option<ProofType> {
         ProofType::from_u8(self.proof_type)
-    }
-
-    /// Reads the account data as a context state.
-    pub fn try_from_bytes(data: &[u8]) -> Option<&Self> {
-        bytemuck::try_from_bytes(data).ok()
     }
 }

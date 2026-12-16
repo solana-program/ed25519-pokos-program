@@ -31,7 +31,7 @@
 //! [`CloseProofBuffer`]: ProofInstruction::CloseProofBuffer
 //! [`CloseContextState`]: ProofInstruction::CloseContextState
 
-use alloc::vec::Vec;
+use wincode::{SchemaRead, SchemaWrite};
 
 use crate::proof_data::Ed25519PokosStatement;
 
@@ -39,8 +39,11 @@ use crate::proof_data::Ed25519PokosStatement;
 pub const VERIFY_STEPS: u16 = 17;
 
 /// The instructions of the program.  The first byte of the instruction data is the
-/// discriminator.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// discriminator, which is the position of the instruction here; the data of the instruction
+/// follows it.
+#[repr(u8)]
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+#[wincode(tag_encoding = "u8")]
 pub enum ProofInstruction {
     /// Close a context state account and return its lamports.
     ///
@@ -59,11 +62,8 @@ pub enum ProofInstruction {
     ///   0. `[writable]` The proof buffer.
     ///   1. `[signer]` The authority, which will write the proof and close the buffer.
     ///
-    /// Data: the statement to verify the proof against, and the length of the proof.
-    InitializeProofBuffer {
-        statement: Ed25519PokosStatement,
-        proof_len: u32,
-    },
+    /// Data: [`InitializeProofBufferData`].
+    InitializeProofBuffer,
 
     /// Write a chunk of the proof into the buffer.
     ///
@@ -71,8 +71,8 @@ pub enum ProofInstruction {
     ///   0. `[writable]` The proof buffer.
     ///   1. `[signer]` The authority.
     ///
-    /// Data: the offset in the proof, then the bytes.
-    WriteProof { offset: u32, data: Vec<u8> },
+    /// Data: [`WriteProofData`], then the bytes of the chunk.
+    WriteProof,
 
     /// Run one step of the verification.
     ///
@@ -85,8 +85,8 @@ pub enum ProofInstruction {
     ///   2. `[writable]` The context state account to fill in.
     ///   3. `[signer]` The context state authority.
     ///
-    /// Data: the number of the step, which must be the buffer's next step.
-    Verify { step: u16 },
+    /// Data: [`VerifyData`].
+    Verify,
 
     /// Close a proof buffer and return its lamports.
     ///
@@ -99,88 +99,63 @@ pub enum ProofInstruction {
     CloseProofBuffer,
 }
 
-impl ProofInstruction {
-    const CLOSE_CONTEXT_STATE: u8 = 0;
-    const INITIALIZE_PROOF_BUFFER: u8 = 1;
-    const WRITE_PROOF: u8 = 2;
-    const VERIFY: u8 = 3;
-    const CLOSE_PROOF_BUFFER: u8 = 4;
-
-    /// The instruction data.
-    pub fn pack(&self) -> Vec<u8> {
-        let mut data = Vec::new();
-        match self {
-            Self::CloseContextState => data.push(Self::CLOSE_CONTEXT_STATE),
-            Self::InitializeProofBuffer {
-                statement,
-                proof_len,
-            } => {
-                data.push(Self::INITIALIZE_PROOF_BUFFER);
-                data.extend_from_slice(bytemuck::bytes_of(statement));
-                data.extend_from_slice(&proof_len.to_le_bytes());
-            }
-            Self::WriteProof {
-                offset,
-                data: chunk,
-            } => {
-                data.push(Self::WRITE_PROOF);
-                data.extend_from_slice(&offset.to_le_bytes());
-                data.extend_from_slice(chunk);
-            }
-            Self::Verify { step } => {
-                data.push(Self::VERIFY);
-                data.extend_from_slice(&step.to_le_bytes());
-            }
-            Self::CloseProofBuffer => data.push(Self::CLOSE_PROOF_BUFFER),
-        }
-        data
-    }
-
-    /// The instruction `data` stands for, or `None` if it is not one.
-    pub fn unpack(data: &[u8]) -> Option<Self> {
-        let (&tag, rest) = data.split_first()?;
-        Some(match tag {
-            Self::CLOSE_CONTEXT_STATE if rest.is_empty() => Self::CloseContextState,
-            Self::INITIALIZE_PROOF_BUFFER => {
-                let statement_len = core::mem::size_of::<Ed25519PokosStatement>();
-                if rest.len() != statement_len + 4 {
-                    return None;
-                }
-                let (statement, proof_len) = rest.split_at(statement_len);
-                Self::InitializeProofBuffer {
-                    statement: bytemuck::pod_read_unaligned(statement),
-                    proof_len: u32::from_le_bytes(proof_len.try_into().ok()?),
-                }
-            }
-            Self::WRITE_PROOF => {
-                let (offset, chunk) = rest.split_first_chunk::<4>()?;
-                Self::WriteProof {
-                    offset: u32::from_le_bytes(*offset),
-                    data: chunk.to_vec(),
-                }
-            }
-            Self::VERIFY => Self::Verify {
-                step: u16::from_le_bytes(rest.try_into().ok()?),
-            },
-            Self::CLOSE_PROOF_BUFFER if rest.is_empty() => Self::CloseProofBuffer,
-            _ => return None,
-        })
-    }
+/// The data of [`ProofInstruction::InitializeProofBuffer`].
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+pub struct InitializeProofBufferData {
+    /// The statement to verify the proof against.
+    pub statement: Ed25519PokosStatement,
+    /// Length of the proof, in bytes.
+    pub proof_len: u32,
 }
 
-#[cfg(feature = "std")]
+/// The data of [`ProofInstruction::WriteProof`] that comes before the bytes of the chunk.
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+pub struct WriteProofData {
+    /// Where the chunk begins in the proof.
+    pub offset: u32,
+}
+
+impl WriteProofData {
+    /// Byte length of the encoding.
+    pub const LEN: usize = 4;
+}
+
+/// The data of [`ProofInstruction::Verify`].
+#[derive(Clone, Debug, PartialEq, Eq, SchemaWrite, SchemaRead)]
+pub struct VerifyData {
+    /// The number of the step, which must be the buffer's next step.
+    pub step: u16,
+}
+
+#[cfg(feature = "alloc")]
 mod builders {
+    use alloc::vec::Vec;
+
     use solana_address::Address;
     use solana_instruction::{AccountMeta, Instruction};
+    use wincode::config::DefaultConfig;
 
     use super::*;
     use crate::ID;
 
-    fn instruction(ix: &ProofInstruction, accounts: Vec<AccountMeta>) -> Instruction {
+    /// The instruction data: the discriminator, then `data`, then `tail` as it is.
+    fn encode<D: SchemaWrite<DefaultConfig, Src = D>>(
+        instruction: ProofInstruction,
+        data: &D,
+        tail: &[u8],
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        wincode::serialize_into(&mut bytes, &instruction).expect("a vector takes any length");
+        wincode::serialize_into(&mut bytes, data).expect("a vector takes any length");
+        bytes.extend_from_slice(tail);
+        bytes
+    }
+
+    fn instruction(data: Vec<u8>, accounts: Vec<AccountMeta>) -> Instruction {
         Instruction {
             program_id: ID,
             accounts,
-            data: ix.pack(),
+            data,
         }
     }
 
@@ -192,10 +167,14 @@ mod builders {
         proof_len: u32,
     ) -> Instruction {
         instruction(
-            &ProofInstruction::InitializeProofBuffer {
-                statement,
-                proof_len,
-            },
+            encode(
+                ProofInstruction::InitializeProofBuffer,
+                &InitializeProofBufferData {
+                    statement,
+                    proof_len,
+                },
+                &[],
+            ),
             alloc::vec![
                 AccountMeta::new(*buffer, false),
                 AccountMeta::new_readonly(*authority, true),
@@ -212,10 +191,13 @@ mod builders {
         chunk: &[u8],
     ) -> Instruction {
         instruction(
-            &ProofInstruction::WriteProof {
-                offset: offset as u32,
-                data: chunk.to_vec(),
-            },
+            encode(
+                ProofInstruction::WriteProof,
+                &WriteProofData {
+                    offset: offset as u32,
+                },
+                chunk,
+            ),
             alloc::vec![
                 AccountMeta::new(*buffer, false),
                 AccountMeta::new_readonly(*authority, true),
@@ -239,7 +221,10 @@ mod builders {
             accounts.push(AccountMeta::new(*state, false));
             accounts.push(AccountMeta::new_readonly(*authority, true));
         }
-        instruction(&ProofInstruction::Verify { step }, accounts)
+        instruction(
+            encode(ProofInstruction::Verify, &VerifyData { step }, &[]),
+            accounts,
+        )
     }
 
     /// The instruction that closes `buffer`.
@@ -249,7 +234,7 @@ mod builders {
         authority: &Address,
     ) -> Instruction {
         instruction(
-            &ProofInstruction::CloseProofBuffer,
+            encode(ProofInstruction::CloseProofBuffer, &(), &[]),
             alloc::vec![
                 AccountMeta::new(*buffer, false),
                 AccountMeta::new(*destination, false),
@@ -265,7 +250,7 @@ mod builders {
         authority: &Address,
     ) -> Instruction {
         instruction(
-            &ProofInstruction::CloseContextState,
+            encode(ProofInstruction::CloseContextState, &(), &[]),
             alloc::vec![
                 AccountMeta::new(*context_state, false),
                 AccountMeta::new(*destination, false),
@@ -275,49 +260,75 @@ mod builders {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "alloc")]
 pub use builders::{
     close_context_state, close_proof_buffer, initialize_proof_buffer, verify, write_chunk,
 };
 
-#[cfg(test)]
+#[cfg(all(test, feature = "alloc"))]
 mod tests {
+    use solana_address::Address;
+
     use super::*;
 
-    fn statement() -> Ed25519PokosStatement {
-        Ed25519PokosStatement {
-            commit_of_seed: [1; 64],
-            public_key: solana_address::Address::new_from_array([2; 32]),
-            context: [3; 32],
-        }
-    }
-
     #[test]
-    fn instructions_round_trip() {
-        for ix in [
+    fn the_discriminators_are_the_positions() {
+        for (tag, ix) in [
             ProofInstruction::CloseContextState,
-            ProofInstruction::InitializeProofBuffer {
-                statement: statement(),
-                proof_len: 65_000,
-            },
-            ProofInstruction::WriteProof {
-                offset: 900,
-                data: alloc::vec![7; crate::transaction::MAX_CHUNK_LEN],
-            },
-            ProofInstruction::Verify { step: 3 },
+            ProofInstruction::InitializeProofBuffer,
+            ProofInstruction::WriteProof,
+            ProofInstruction::Verify,
             ProofInstruction::CloseProofBuffer,
-        ] {
-            assert_eq!(ProofInstruction::unpack(&ix.pack()), Some(ix));
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(wincode::serialize(&ix).unwrap(), [tag as u8]);
+            assert_eq!(wincode::deserialize_exact(&[tag as u8]).ok(), Some(ix));
         }
+        assert!(wincode::deserialize_exact::<ProofInstruction>(&[5]).is_err());
     }
 
     #[test]
-    fn malformed_data_is_rejected() {
-        assert_eq!(ProofInstruction::unpack(&[]), None);
-        assert_eq!(ProofInstruction::unpack(&[9]), None);
-        assert_eq!(ProofInstruction::unpack(&[0, 0]), None);
-        assert_eq!(ProofInstruction::unpack(&[3, 1]), None);
-        assert_eq!(ProofInstruction::unpack(&[1, 0, 0]), None);
-        assert_eq!(ProofInstruction::unpack(&[2, 0, 0, 0]), None);
+    fn the_data_follows_the_discriminator() {
+        let [buffer, authority] = [1, 2].map(|i| Address::new_from_array([i; 32]));
+        let statement = Ed25519PokosStatement {
+            commit_of_seed: [1; 64],
+            public_key: Address::new_from_array([2; 32]),
+            context: [3; 32],
+        };
+
+        let ix = initialize_proof_buffer(&buffer, &authority, statement.clone(), 65_000);
+        assert_eq!(ix.data.len(), 1 + 128 + 4);
+        assert_eq!(
+            (ix.data[0], ix.data[1], ix.data[65], ix.data[97]),
+            (1, 1, 2, 3)
+        );
+        assert_eq!(ix.data[129..], 65_000u32.to_le_bytes());
+        assert_eq!(
+            wincode::deserialize_exact(&ix.data[1..]).ok(),
+            Some(InitializeProofBufferData {
+                statement,
+                proof_len: 65_000
+            })
+        );
+
+        let ix = write_chunk(&buffer, &authority, 900, &[7; 10]);
+        assert_eq!(ix.data[0], 2);
+        assert_eq!(ix.data[1..1 + WriteProofData::LEN], 900u32.to_le_bytes());
+        assert_eq!(ix.data[1 + WriteProofData::LEN..], [7; 10]);
+
+        let ix = verify(&buffer, &authority, 3, None);
+        assert_eq!(ix.data, [3, 3, 0]);
+
+        let destination = Address::new_from_array([4; 32]);
+        assert_eq!(
+            close_proof_buffer(&buffer, &destination, &authority).data,
+            [4]
+        );
+        assert_eq!(
+            close_context_state(&buffer, &destination, &authority).data,
+            [0]
+        );
     }
 }
