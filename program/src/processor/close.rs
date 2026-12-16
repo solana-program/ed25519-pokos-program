@@ -13,7 +13,6 @@ fn close_account(account: &mut AccountView, destination: &mut AccountView) -> Pr
         .checked_add(account.lamports())
         .ok_or(ProgramError::ArithmeticOverflow)?;
     destination.set_lamports(lamports);
-    account.set_lamports(0);
     account.close()
 }
 
