@@ -10,6 +10,9 @@ homepage = { workspace = true }
 license = { workspace = true }
 
 [lib]
+# The `rlib` is not used by anything: it keeps `cargo build-sbf` from turning on link-time
+# optimization, under which some verification steps go over the compute budget of a
+# transaction.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
