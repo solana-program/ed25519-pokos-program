@@ -34,7 +34,7 @@ pub fn process_instruction(
     }
 }
 
-pub(super) fn check_owner(account: &AccountView, program_id: &Address) -> ProgramResult {
+fn check_owner(account: &AccountView, program_id: &Address) -> ProgramResult {
     if account.owned_by(program_id) {
         Ok(())
     } else {
@@ -42,7 +42,7 @@ pub(super) fn check_owner(account: &AccountView, program_id: &Address) -> Progra
     }
 }
 
-pub(super) fn check_writable(account: &AccountView) -> ProgramResult {
+fn check_writable(account: &AccountView) -> ProgramResult {
     if account.is_writable() {
         Ok(())
     } else {
@@ -50,7 +50,7 @@ pub(super) fn check_writable(account: &AccountView) -> ProgramResult {
     }
 }
 
-pub(super) fn check_signer(account: &AccountView) -> ProgramResult {
+fn check_signer(account: &AccountView) -> ProgramResult {
     if account.is_signer() {
         Ok(())
     } else {
@@ -60,18 +60,18 @@ pub(super) fn check_signer(account: &AccountView) -> ProgramResult {
 
 /// The parts of an initialized buffer, which also checks that the account has the length
 /// its header declares.
-pub(super) fn read_buffer(data: &[u8]) -> Result<ProofBuffer<'_>, ProgramError> {
+fn read_buffer(data: &[u8]) -> Result<ProofBuffer<'_>, ProgramError> {
     ProofBuffer::try_from_bytes(data).ok_or(ProgramError::InvalidAccountData)
 }
 
 /// The parts of an initialized buffer to write to, with the check of [`read_buffer`].
-pub(super) fn read_buffer_mut(data: &mut [u8]) -> Result<ProofBufferMut<'_>, ProgramError> {
+fn read_buffer_mut(data: &mut [u8]) -> Result<ProofBufferMut<'_>, ProgramError> {
     ProofBufferMut::try_from_bytes(data).ok_or(ProgramError::InvalidAccountData)
 }
 
 /// Checks that `buffer` is a writable buffer of the program and that `authority`, which
 /// signs, is the one it was initialized for.
-pub(super) fn check_buffer_authority(
+fn check_buffer_authority(
     program_id: &Address,
     buffer: &AccountView,
     authority: &AccountView,
