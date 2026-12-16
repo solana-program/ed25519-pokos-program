@@ -129,7 +129,7 @@ fn run_verifier_step(
 ) -> ProgramResult {
     staged::run(
         &statement.commit_of_seed,
-        &statement.public_key,
+        statement.public_key.as_array(),
         &statement.context,
         proof,
         scratch,

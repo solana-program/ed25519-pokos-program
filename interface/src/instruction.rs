@@ -287,7 +287,7 @@ mod tests {
     fn statement() -> Ed25519PokosStatement {
         Ed25519PokosStatement {
             commit_of_seed: [1; 64],
-            public_key: [2; 32],
+            public_key: solana_address::Address::new_from_array([2; 32]),
             context: [3; 32],
         }
     }

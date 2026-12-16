@@ -34,7 +34,7 @@ pub fn real_proof() -> Proof {
     Proof {
         statement: Ed25519PokosStatement {
             commit_of_seed: fixture.commit_of_seed,
-            public_key: fixture.public_key,
+            public_key: fixture.public_key.into(),
             context: fixture.context,
         },
         bytes: fixture.proof,

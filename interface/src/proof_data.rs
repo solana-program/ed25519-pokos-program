@@ -1,11 +1,10 @@
 //! The statement a proof certifies, and the kinds of proof a context state can hold.
 
 use bytemuck_derive::{Pod, Zeroable};
+use solana_address::Address;
 
 /// Byte length of the commitment to the seed: a SHA-512 digest.
 pub const COMMIT_OF_SEED_LEN: usize = 64;
-/// Byte length of an Ed25519 public key.
-pub const PUBLIC_KEY_LEN: usize = 32;
 /// Byte length of the context a proof is bound to.
 pub const CONTEXT_LEN: usize = 32;
 
@@ -42,8 +41,8 @@ impl ProofType {
 pub struct Ed25519PokosStatement {
     /// `SHA512("ed25519-pokos/commit/v1" || seed)`, zero-padded label first.
     pub commit_of_seed: [u8; COMMIT_OF_SEED_LEN],
-    /// The Ed25519 public key whose secret key is the seed.
-    pub public_key: [u8; PUBLIC_KEY_LEN],
+    /// The Ed25519 public key whose secret key is the seed: the address of the wallet.
+    pub public_key: Address,
     /// What the proof is bound to.  The consumer of a proof must check that it is the
     /// one it expects.
     pub context: [u8; CONTEXT_LEN],
