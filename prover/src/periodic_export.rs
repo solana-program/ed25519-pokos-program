@@ -4,8 +4,8 @@
 //! far larger than the table itself.  So the export keeps the columns that do not hold the
 //! table as sparse entries and the table as bytes; the function below gives the layout.
 
-use ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
 use p3_field::PrimeField32;
+use solana_ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
 
 use crate::curve::{balanced_digits, base_table};
 use crate::stark::seed_chain_periodic_columns;
@@ -73,13 +73,13 @@ pub fn export_periodic_columns() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use ed25519_pokos_air::scalar_mul::{
+    use p3_field::PrimeCharacteristicRing;
+    use p3_koala_bear::KoalaBear;
+    use solana_ed25519_pokos_air::scalar_mul::{
         FIRST_ROW, NIBBLES, PERIODIC_TABLE_Q_BASE, PERIODIC_WIDTH, PHASE_T, PHASE_X_IN, PHASE_Y_IN,
         STEP_ROWS, TABLE_ENTRIES, table_col,
     };
-    use ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
-    use p3_field::PrimeCharacteristicRing;
-    use p3_koala_bear::KoalaBear;
+    use solana_ed25519_pokos_air::{TRACE_ROWS, WINDOW_COUNT};
 
     use super::*;
 

@@ -1,6 +1,6 @@
 [package]
-name = "ed25519-pokos"
-description = "Prover and verifier of the post-quantum proof of knowledge of an Ed25519 seed (POKOS)"
+name = "solana-ed25519-pokos-prover"
+description = "Prover and off-chain verifier of the Solana Ed25519 POKOS proof: a post-quantum proof of knowledge of an Ed25519 seed"
 publish = false
 version = { workspace = true }
 edition = { workspace = true }
@@ -10,7 +10,7 @@ homepage = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
-ed25519-pokos-air = { workspace = true }
+solana-ed25519-pokos-air = { workspace = true }
 num-bigint = { workspace = true }
 p3-air = { workspace = true }
 p3-challenger = { workspace = true }

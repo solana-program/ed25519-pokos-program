@@ -136,7 +136,7 @@ takes at most 1 MiB and rejects trailing bytes.
 ## Usage
 
 ```rust
-use ed25519_pokos::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
+use solana_ed25519_pokos_prover::{Context, Seed, gen_pokos, public_key, verify_pokos, serialize_proof, deserialize_proof};
 
 // ── Prover ──────────────────────────────────────────────────────────────────
 let seed: Seed = [7_u8; 32];
@@ -162,7 +162,7 @@ verify_pokos(&proof, &expected_key, &context)?;
 Run the bundled example:
 
 ```bash
-cargo run --release -p ed25519-pokos --example gen_verify_pokos
+cargo run --release -p solana-ed25519-pokos-prover --example gen_verify_pokos
 ```
 
 Sample output (fixed seed `[7u8; 32]`, all-zero context, timings vary by machine):

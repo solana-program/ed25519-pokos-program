@@ -8,12 +8,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ed25519_pokos_air::columns::AIR_WIDTH;
-use ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
-use ed25519_pokos_air::settings::{LOG_BLOWUP, NUM_QUERIES};
-use ed25519_pokos_air::{EVAL_SECTIONS, PERIODIC_COLS, TRACE_ROWS, eval_section};
 use p3_air::symbolic::{AirLayout, BaseLeaf, SymbolicAirBuilder, SymbolicExpr};
 use p3_koala_bear::KoalaBear;
+use solana_ed25519_pokos_air::columns::AIR_WIDTH;
+use solana_ed25519_pokos_air::scalar_mul::PERIODIC_TABLE_P_BASE;
+use solana_ed25519_pokos_air::settings::{LOG_BLOWUP, NUM_QUERIES};
+use solana_ed25519_pokos_air::{EVAL_SECTIONS, PERIODIC_COLS, TRACE_ROWS, eval_section};
 
 type Expr = SymbolicExpr<BaseLeaf<KoalaBear>>;
 
@@ -68,7 +68,7 @@ fn main() {
 fn run() {
     let layout = AirLayout {
         main_width: AIR_WIDTH,
-        num_public_values: ed25519_pokos_air::PUBLIC_VALUE_COUNT,
+        num_public_values: solana_ed25519_pokos_air::PUBLIC_VALUE_COUNT,
         num_periodic_columns: PERIODIC_COLS,
         ..Default::default()
     };
@@ -109,7 +109,7 @@ fn run() {
     );
 
     println!("\n== periodic columns at the out-of-domain point ==");
-    let bytes = ed25519_pokos::export_periodic_columns();
+    let bytes = solana_ed25519_pokos_prover::export_periodic_columns();
     let sparse = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
     let table = &bytes[4 + 8 * sparse..];
     // Each field of a point is stored as 32 bytes, i.e. 64 nibbles; D appears once and X, Y

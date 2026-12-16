@@ -1,7 +1,9 @@
 //! Reference SHA-512 compression.  It computes the witness that the AIR lays out.
 
-use ed25519_pokos_air::sha512::constants::K;
-use ed25519_pokos_air::sha512::ops::{big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1};
+use solana_ed25519_pokos_air::sha512::constants::K;
+use solana_ed25519_pokos_air::sha512::ops::{
+    big_sigma0, big_sigma1, ch, maj, small_sigma0, small_sigma1,
+};
 use zeroize::Zeroize;
 
 /// Every intermediate value of one SHA-512 block compression: the witness of a segment.

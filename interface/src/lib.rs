@@ -1,12 +1,14 @@
 #![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(clippy::arithmetic_side_effects)]
 
 //! The Ed25519 POKOS proof program.
 //!
 //! The program verifies the proof of knowledge of an Ed25519 seed that the
-//! [`ed25519-pokos`] crate produces: a Plonky3 STARK of more than 60 KB, which fits in
-//! neither one transaction nor one transaction's compute budget.  The program therefore
-//! works in the way the [`ZK ElGamal proof`] program does, with two additions for the size
-//! of the proof:
+//! [`solana-ed25519-pokos-prover`] crate produces: a Plonky3 STARK of more than 60 KB, which
+//! fits in neither one transaction nor one transaction's compute budget.  The program
+//! therefore works in the way the [`ZK ElGamal proof`] program does, with two additions for
+//! the size of the proof:
 //!
 //! 1. The proof is written, a chunk per transaction, into a *proof buffer* account.
 //! 2. Verification runs in *steps*, one transaction each.  A step does a bounded amount of
@@ -19,15 +21,17 @@
 //! This crate holds the instruction types, the account layouts and the statement.  The
 //! processor is in the program crate, and the verifier it runs in the verifier crate.
 //!
-//! [`ed25519-pokos`]: https://github.com/anza-xyz/ed25519-pokos-program/tree/main/prover
+//! [`solana-ed25519-pokos-prover`]: https://github.com/solana-program/ed25519-pokos-program/tree/main/prover
 //! [`ZK ElGamal proof`]: https://github.com/solana-program/zk-elgamal-proof
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
 pub mod error;
 pub mod instruction;
 pub mod proof_data;
 pub mod state;
+pub mod transaction;
 
 use solana_address::Address;
 

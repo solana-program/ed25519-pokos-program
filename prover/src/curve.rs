@@ -13,7 +13,7 @@ use zeroize::{DefaultIsZeroes, Zeroizing};
 
 use num_bigint::BigUint;
 
-pub(crate) use ed25519_pokos_air::{FIELD_BITS, WINDOW_BITS, WINDOW_COUNT};
+pub(crate) use solana_ed25519_pokos_air::{FIELD_BITS, WINDOW_BITS, WINDOW_COUNT};
 
 /// Number of magnitudes of a signed window digit, which run from `0` to `8`.  The table holds
 /// the multiple of the window's base for each.

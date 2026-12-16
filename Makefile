@@ -61,10 +61,10 @@ build-doc-%:
 build-sbf-%:
 	cargo build-sbf --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
 
-# The verifier is far too slow to test without optimization, and the program tests load
-# the SBF build from target/deploy.
+# The verifier is far too slow to test without optimization.  The program tests load the SBF
+# build from target/deploy, which .cargo/config.toml names.
 test-%:
-	SBF_OUT_DIR=$(PWD)/target/deploy cargo test --release --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
+	cargo test --release --manifest-path $(call make-path,$*)/Cargo.toml $(ARGS)
 
 # The unit tests of the prover run under a cheap FRI profile; this one proves and verifies under
 # the real defaults, which needs about 6 GB.
