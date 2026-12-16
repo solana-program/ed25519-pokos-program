@@ -50,9 +50,6 @@
 //! Their period is the whole trace, because the fixed message words differ per segment.
 //! The initial working state is the same in every segment and enters the constraints as
 //! plain constants.
-//!
-//! The seed-chain-specific trace assembly is split into `air/seed_chain.rs` so this file
-//! can stay focused on the SHA-512 round constraints and base trace layout.
 
 #![no_std]
 
