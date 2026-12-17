@@ -104,7 +104,7 @@ src/
   stark/            — the STARK that proves the chain
     proof.rs        — runs the Plonky3 prover and verifier
     config.rs       — STARK configuration and FRI settings
-    encoding.rs     — wire types and byte encoding of a proof
+    encoding.rs     — byte encoding of a proof, through the wire types of the air crate
     sha512/         — reference SHA-512 compression, the witness of a segment
     air.rs          — SeedChainAir (implements the Plonky3 Air trait), trace size
     air/            — columns, constraints and trace of the SHA-512 rounds
@@ -127,11 +127,11 @@ to the crate.
 [proof_len: 8 bytes big-endian u64] [proof: N bytes]
 ```
 
-The proof bytes are the `wincode` encoding of the wire types in
-`stark/encoding.rs`, which spell the format out: every field element is its
-canonical little-endian `u32`, and every Merkle digest is 32 bytes.  A value
-that is not canonical is rejected, so a proof has one encoding.  The decoder
-takes at most 1 MiB and rejects trailing bytes.
+The proof bytes are the `wincode` encoding of the wire types in the `air`
+crate, which spell the format out and which the on-chain verifier decodes too:
+every field element is its canonical little-endian `u32`, and every Merkle
+digest is 32 bytes.  A value that is not canonical is rejected, so a proof has
+one encoding.  The decoder takes at most 1 MiB and rejects trailing bytes.
 
 ## Usage
 

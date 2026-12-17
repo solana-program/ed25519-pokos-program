@@ -1,6 +1,6 @@
 [package]
 name = "solana-ed25519-pokos-air"
-description = "The no_std AIR of the Solana Ed25519 POKOS proof: layout, constraints, public values and proof settings"
+description = "The no_std AIR of the Solana Ed25519 POKOS proof: layout, constraints, public values, proof settings and wire format"
 version = { workspace = true }
 edition = { workspace = true }
 authors = { workspace = true }
@@ -13,6 +13,7 @@ publish = false
 p3-air = { workspace = true }
 p3-field = { workspace = true }
 p3-koala-bear = { workspace = true }
+wincode = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true
