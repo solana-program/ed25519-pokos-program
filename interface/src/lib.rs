@@ -1,4 +1,6 @@
 #![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(clippy::arithmetic_side_effects)]
 
 //! The Ed25519 POKOS proof program.
 //!
@@ -22,12 +24,14 @@
 //! [`solana-ed25519-pokos-prover`]: https://github.com/solana-program/ed25519-pokos-program/tree/main/prover
 //! [`ZK ElGamal proof`]: https://github.com/solana-program/zk-elgamal-proof
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
 pub mod error;
 pub mod instruction;
 pub mod proof_data;
 pub mod state;
+pub mod transaction;
 
 use solana_address::Address;
 

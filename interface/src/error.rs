@@ -1,5 +1,7 @@
 //! Errors the program returns as custom program errors.
 
+use solana_program_error::ProgramError;
+
 /// The reasons the program rejects an instruction, beyond the standard program errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -39,5 +41,11 @@ impl ProofError {
             6 => Self::ProofIncomplete,
             _ => return None,
         })
+    }
+}
+
+impl From<ProofError> for ProgramError {
+    fn from(error: ProofError) -> Self {
+        Self::Custom(error.code())
     }
 }

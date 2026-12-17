@@ -25,23 +25,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bytemuck"
-version = "1.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
-
-[[package]]
-name = "bytemuck_derive"
-version = "1.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -386,7 +369,7 @@ dependencies = [
  "p3-matrix",
  "p3-maybe-rayon",
  "p3-util",
- "spin",
+ "spin 0.12.3",
  "tracing",
 ]
 
@@ -423,7 +406,7 @@ dependencies = [
  "p3-util",
  "rand",
  "serde",
- "spin",
+ "spin 0.12.3",
  "thiserror",
  "tracing",
 ]
@@ -507,7 +490,7 @@ dependencies = [
  "p3-util",
  "rand",
  "serde",
- "spin",
+ "spin 0.12.3",
  "thiserror",
  "tracing",
 ]
@@ -531,7 +514,7 @@ dependencies = [
  "p3-util",
  "rand",
  "serde",
- "spin",
+ "spin 0.12.3",
  "tracing",
 ]
 
@@ -771,13 +754,12 @@ version = "2.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be0593f366326b960d2ec7b1a3d21608e59e2aa85a95211ea5413294affe5af4"
 dependencies = [
- "bytemuck",
- "bytemuck_derive",
  "five8",
  "five8_const",
  "solana-define-syscall",
  "solana-program-error",
  "solana-sanitize",
+ "wincode",
 ]
 
 [[package]]
@@ -819,10 +801,12 @@ dependencies = [
 name = "solana-ed25519-pokos-interface"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "bytemuck_derive",
  "solana-address",
- "solana-instruction",
+ "solana-ed25519-pokos-interface",
+ "solana-instruction 4.0.0",
+ "solana-program-error",
+ "solana-system-interface",
+ "wincode",
 ]
 
 [[package]]
@@ -858,6 +842,37 @@ dependencies = [
 [[package]]
 name = "solana-ed25519-pokos-verifier"
 version = "0.1.0"
+dependencies = [
+ "p3-air",
+ "p3-challenger",
+ "p3-commit",
+ "p3-dft",
+ "p3-field",
+ "p3-fri",
+ "p3-keccak",
+ "p3-koala-bear",
+ "p3-matrix",
+ "p3-merkle-tree",
+ "p3-symmetric",
+ "p3-uni-stark",
+ "p3-util",
+ "rand",
+ "solana-define-syscall",
+ "solana-ed25519-pokos-air",
+ "spin 0.10.1",
+ "tracing",
+ "wincode",
+]
+
+[[package]]
+name = "solana-instruction"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d8f113d1312870e2d8698033e9d153d3329c520e1065f05145a55a889e21c91"
+dependencies = [
+ "solana-instruction 4.0.0",
+ "solana-instruction-error",
+]
 
 [[package]]
 name = "solana-instruction"
@@ -867,6 +882,26 @@ checksum = "1ea8442b67a58dd54d5497bfc6cd3106b00f9fe6f6877d33c271c3ec4672eedc"
 dependencies = [
  "solana-define-syscall",
  "solana-pubkey",
+ "wincode",
+]
+
+[[package]]
+name = "solana-instruction-error"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8e7db78c122d02189619490b1fef04a2a042c389662920617c0e6381fdf8fdd"
+dependencies = [
+ "num-traits",
+ "solana-program-error",
+]
+
+[[package]]
+name = "solana-msg"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "726b7cbbc6be6f1c6f29146ac824343b9415133eee8cce156452ad1db93f8008"
+dependencies = [
+ "solana-define-syscall",
 ]
 
 [[package]]
@@ -889,6 +924,26 @@ name = "solana-sanitize"
 version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcf09694a0fc14e5ffb18f9b7b7c0f15ecb6eac5b5610bf76a1853459d19daf9"
+
+[[package]]
+name = "solana-system-interface"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e2d5311d0584af231c6c2b0503ba1c3aa50118ead4f503ab215ccbdd1ffac57"
+dependencies = [
+ "num-traits",
+ "solana-address",
+ "solana-instruction 3.5.1",
+ "solana-msg",
+ "solana-program-error",
+ "wincode",
+]
+
+[[package]]
+name = "spin"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 
 [[package]]
 name = "spin"
