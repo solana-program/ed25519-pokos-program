@@ -282,7 +282,20 @@ fn check_fri_shape(fri: &Fri, params: &FriParameters<ChallengeMmcs>) -> Result<(
 
 /// Runs step `step` of the verification of the proof `proof` of the statement.
 ///
-/// `scratch` is the area the steps share.
+/// `scratch` is the area the steps share, of at least [`scratch::LEN`] bytes.
+///
+/// The proof verifies only if every step from `0` to `STEPS - 1` returned `Ok` in that order.
+/// A step relies on what the earlier ones checked and left in `scratch` without checking it
+/// again, so the caller must make sure that:
+///
+/// - the steps run in order, each once, and a step runs only after the one before it
+///   succeeded;
+/// - every step is given the same statement and context;
+/// - a byte of `proof` never changes once a step has read it, and a step from
+///   [`CLAIMS_STEPS`] on is given the whole proof;
+/// - nothing but this function writes `scratch` between the steps.
+///
+/// A caller that breaks any of these can accept a proof that does not verify.
 pub fn run(
     commit_of_seed: &[u8; 64],
     public_key: &[u8; 32],

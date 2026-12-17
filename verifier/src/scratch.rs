@@ -1,8 +1,8 @@
 //! What the steps of the verification pass on to one another.
 //!
-//! The scratch area of the proof buffer holds it.  Only the program writes the area, and
-//! only after step `0` has frozen the proof, so a later step can rely on what an earlier one
-//! left, as it relies on its own variables.  Every number is little-endian, and every field
+//! The scratch area of the proof buffer holds it.  Only the program writes the area, and a
+//! byte of the proof never changes once written, so a later step can rely on what an earlier
+//! one left, as it relies on its own variables (see `staged::run`).  Every number is little-endian, and every field
 //! element is its canonical `u32`.
 
 use alloc::vec::Vec;
