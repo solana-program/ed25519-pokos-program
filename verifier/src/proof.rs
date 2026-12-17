@@ -10,8 +10,7 @@
 //! first and the steps that need nothing else can run while the openings are still being
 //! uploaded.  [`to_upload_layout`] converts the prover's encoding.
 //!
-//! TODO: share these types with the prover's encoder, and let it write the upload layout,
-//! once the prover moves into this repository.
+//! TODO: share these types with the prover's encoder, and let it write the upload layout.
 
 use alloc::vec;
 use alloc::vec::Vec;
