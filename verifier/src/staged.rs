@@ -66,6 +66,10 @@ const TABLE_ENTRIES_PER_STEP: usize = 2;
 /// The units that evaluate the periodic columns: the weights and the columns before the
 /// table, then the points of the table by pairs.
 pub const PERIODIC_STEPS: usize = 1 + periodic::table_entries() / TABLE_ENTRIES_PER_STEP;
+const _: () = assert!(
+    periodic::table_entries().is_multiple_of(TABLE_ENTRIES_PER_STEP),
+    "a point of the table is left out"
+);
 /// The sections of the AIR that each step folds, in order: the first section of a step, and
 /// the one after its last.
 ///

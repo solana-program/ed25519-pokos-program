@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use p3_commit::{
     CommitmentOpening, MatrixOpening, Pcs, PointOpening, PolynomialSpace, UnivariateStarkPcs,
 };
-use p3_field::{Field, PrimeCharacteristicRing};
+use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing};
 use p3_uni_stark::{
     Com, Domain, InvalidProofShapeError, StarkGenericConfig, StarkShape, StarkVerifierTranscript,
     VerificationError, validate_degree_bits,
@@ -23,7 +23,12 @@ use crate::config::{Challenge, Challenger, Pcs as ConfigPcs, SeedChainStarkConfi
 use crate::proof::SeedChainStarkProof;
 
 /// The base-2 logarithm of the number of rows of the trace.
-pub const LOG_TRACE_ROWS: usize = 10;
+pub const LOG_TRACE_ROWS: usize = solana_ed25519_pokos_air::TRACE_ROWS.trailing_zeros() as usize;
+const _: () = assert!(solana_ed25519_pokos_air::TRACE_ROWS == 1 << LOG_TRACE_ROWS);
+
+/// The values a quotient chunk and the randomization polynomial are each opened to: the
+/// coefficients of one extension element.
+const EXT_DEGREE: usize = <Challenge as BasedVectorSpace<Val>>::DIMENSION;
 /// The number of chunks the quotient polynomial is split into.
 pub const NUM_QUOTIENT_CHUNKS: usize = 8;
 
@@ -110,8 +115,11 @@ pub fn geometry(
         || opened.trace_local.len() != solana_ed25519_pokos_air::TRACE_COLS
         || trace_next.len() != solana_ed25519_pokos_air::TRACE_COLS
         || opened.quotient_chunks.len() != NUM_QUOTIENT_CHUNKS
-        || opened.quotient_chunks.iter().any(|chunk| chunk.len() != 4)
-        || random_values.len() != 4
+        || opened
+            .quotient_chunks
+            .iter()
+            .any(|chunk| chunk.len() != EXT_DEGREE)
+        || random_values.len() != EXT_DEGREE
     {
         return Err(InvalidProofShapeError::OpenedValuesDimensionMismatch.into());
     }
