@@ -1,17 +1,9 @@
-//! Decoding of a proof from its wire encoding.
+//! Decoding of a proof from its wire encoding, whole or in parts.
 //!
-//! The wire types mirror the encoder of the prover (`stark/encoding.rs` in the
-//! prover crate) field by field.  A field element is its canonical `u32`, a
-//! digest is 32 bytes, and every vector has a `u64` little-endian length.
-//!
-//! The prover writes the head, the openings and then the tail.  This crate reads another
-//! order, the upload layout: the head, the tail and then the openings.  What the transcript
-//! and the AIR need is the head and the tail, a few kilobytes, so a client uploads them
-//! first and the steps that need nothing else can run while the openings are still being
-//! uploaded.  [`to_upload_layout`] converts the prover's encoding.
-//!
-//! TODO: share these types with the prover's encoder, and let it write the upload layout,
-//! once the prover moves into this repository.
+//! The wire types are those of the air crate, which the prover encodes a proof with.  A
+//! proof is the head, the tail and then the openings.  What the transcript and the AIR need
+//! is the head and the tail, a few kilobytes, so a client uploads them first and the steps
+//! that need nothing else can run while the openings are still being uploaded.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -23,12 +15,13 @@ use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
 use p3_merkle_tree::PrunedMerklePaths;
 use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues, Proof};
-use wincode::SchemaRead;
+pub use solana_ed25519_pokos_air::wire::MAX_PROOF_BYTES;
+use solana_ed25519_pokos_air::wire::{
+    WireCap, WireChallenge, WireCommitPhaseStep, WireDigest, WireHead, WireInputOpening,
+    WireInputRows, WireStepSiblings, WireTail, WireVal,
+};
 
 use crate::config::{Challenge, ChallengeMmcs, DIGEST_BYTES, SeedChainStarkConfig, Val, ValMmcs};
-
-/// Largest encoded proof the verifier decodes.
-pub const MAX_PROOF_BYTES: usize = 1 << 20;
 
 /// The input commitments of a proof: the random codewords, the trace and the quotient.
 pub const INPUT_BATCHES: usize = 3;
@@ -37,69 +30,6 @@ pub const ROUNDS: usize = 2;
 
 /// A proof under the configuration of the seed chain.
 pub type SeedChainStarkProof = Proof<SeedChainStarkConfig>;
-
-/// A base-field element, as its canonical value.
-type WireVal = u32;
-/// An extension-field element, as the canonical values of its coefficients.
-type WireChallenge = [u32; 4];
-/// A Merkle digest.
-type WireDigest = [u8; DIGEST_BYTES];
-/// A Merkle cap: a power-of-two number of digests.
-type WireCap = Vec<WireDigest>;
-
-/// The part of the wire form that comes before the openings of the input commitments.
-#[derive(SchemaRead)]
-struct WireHead {
-    trace_commitment: WireCap,
-    quotient_commitment: WireCap,
-    random_commitment: WireCap,
-    trace_local: Vec<WireChallenge>,
-    trace_next: Vec<WireChallenge>,
-    quotient_chunks: Vec<Vec<WireChallenge>>,
-    random: Vec<WireChallenge>,
-    /// Openings of the random codewords the hiding commitment scheme adds.
-    hidden_openings: Vec<Vec<Vec<Vec<WireChallenge>>>>,
-    batch_pow_witness: WireVal,
-    commit_phase_commits: Vec<WireCap>,
-    commit_pow_witnesses: Vec<WireVal>,
-}
-
-/// The part of the wire form that follows the openings of the folding rounds.
-#[derive(SchemaRead)]
-struct WireTail {
-    final_poly: Vec<WireChallenge>,
-    query_pow_witness: WireVal,
-    degree_bits: u8,
-    ood_pow_witness: WireVal,
-}
-
-/// The rows of one commitment that the queries open, with their Merkle proof.
-#[derive(SchemaRead)]
-struct WireInputOpening {
-    opened_values: Vec<Vec<Vec<WireVal>>>,
-    salts: Vec<Vec<Vec<WireVal>>>,
-    siblings: Vec<WireDigest>,
-}
-
-/// The beginning of [`WireInputOpening`]: the rows alone.
-#[derive(SchemaRead)]
-struct WireInputRows {
-    opened_values: Vec<Vec<Vec<WireVal>>>,
-}
-
-/// What the queries open of one FRI folding round, with their Merkle proof.
-#[derive(SchemaRead)]
-struct WireCommitPhaseStep {
-    sibling_values: Vec<Vec<WireChallenge>>,
-    salts: Vec<Vec<Vec<WireVal>>>,
-    siblings: Vec<WireDigest>,
-}
-
-/// The beginning of [`WireCommitPhaseStep`]: the sibling values alone.
-#[derive(SchemaRead)]
-struct WireStepSiblings {
-    sibling_values: Vec<Vec<WireChallenge>>,
-}
 
 /// The parts of a proof a step reads.
 ///
@@ -215,39 +145,13 @@ impl Walker<'_> {
     }
 }
 
-/// Converts a proof from the encoding of the prover to the upload layout.
-///
-/// Returns `None` if the bytes are not the encoding of a proof.
-pub fn to_upload_layout(prover: &[u8]) -> Option<Vec<u8>> {
-    if prover.len() > MAX_PROOF_BYTES {
-        return None;
-    }
-    let mut walker = Walker {
-        bytes: prover,
-        at: 0,
-    };
-    walker.skip_head()?;
-    let head_end = walker.at;
-    walker.skip_openings()?;
-    let tail_start = walker.at;
-    walker.skip_tail()?;
-    if walker.at != prover.len() {
-        return None;
-    }
-    let mut out = Vec::with_capacity(prover.len());
-    out.extend_from_slice(&prover[..head_end]);
-    out.extend_from_slice(&prover[tail_start..]);
-    out.extend_from_slice(&prover[head_end..tail_start]);
-    Some(out)
-}
-
-/// How many bytes of a proof in the upload layout the steps that need the claims alone read:
-/// the head and the tail.  Those bytes must be uploaded before such a step runs.
+/// How many bytes of a proof the steps that need the claims alone read: the head and the
+/// tail.  Those bytes must be uploaded before such a step runs.
 ///
 /// Returns `None` if the bytes do not begin with a head and a tail.
-pub fn claims_len(upload: &[u8]) -> Option<usize> {
+pub fn claims_len(proof: &[u8]) -> Option<usize> {
     let mut walker = Walker {
-        bytes: upload,
+        bytes: proof,
         at: 0,
     };
     walker.skip_head()?;
@@ -255,7 +159,7 @@ pub fn claims_len(upload: &[u8]) -> Option<usize> {
     Some(walker.at)
 }
 
-/// Decodes the parts of a proof in the upload layout that `need` names from untrusted bytes.
+/// Decodes the parts of a proof that `need` names from untrusted bytes.
 ///
 /// For [`Need::Claims`] only the head and the tail are measured, and `bytes` may end after
 /// them.  For any other need the whole of the bytes is measured and so checked to be one

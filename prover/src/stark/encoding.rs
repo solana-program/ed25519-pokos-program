@@ -1,10 +1,8 @@
 //! The byte encoding of a seed-chain STARK proof.
 //!
-//! A proof is encoded with `wincode`, through the wire types of this module.  They
-//! mirror the Plonky3 proof field by field, with every field element as its canonical
-//! `u32` and every digest as 32 bytes, so the format is spelled out here and does not
-//! follow Plonky3's internal representation.  A change to the shape of a Plonky3 proof
-//! fails to compile here.
+//! A proof is encoded with `wincode`, through the wire types of the air crate, which the
+//! verifier decodes too.  They mirror the Plonky3 proof field by field, so a change to the
+//! shape of a Plonky3 proof fails to compile here.
 
 use p3_field::integers::QuotientMap;
 use p3_field::{BasedVectorSpace, PrimeField32};
@@ -12,63 +10,12 @@ use p3_fri::{BatchMultiOpening, CommitPhaseMultiStep, FriProof};
 use p3_merkle_tree::PrunedMerklePaths;
 use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues};
-use wincode::{SchemaRead, SchemaWrite};
+use solana_ed25519_pokos_air::wire::{
+    MAX_PROOF_BYTES, WireCap, WireChallenge, WireCommitPhaseStep, WireDigest, WireHead,
+    WireInputOpening, WireProof, WireTail, WireVal,
+};
 
-use super::config::{Challenge, DIGEST_BYTES, SeedChainStarkProof, Val};
-
-/// Largest encoded proof the verifier decodes, about fifteen times a default proof.
-///
-/// Decoding allocates what the bytes ask for, so the limit keeps untrusted input from
-/// asking for much.
-const MAX_PROOF_BYTES: usize = 1 << 20;
-
-/// A base-field element, as its canonical value.
-type WireVal = u32;
-/// An extension-field element, as the canonical values of its coefficients.
-type WireChallenge = [u32; 4];
-/// A Merkle digest.
-type WireDigest = [u8; DIGEST_BYTES];
-/// A Merkle cap: a power-of-two number of digests.
-type WireCap = Vec<WireDigest>;
-
-/// The wire form of a seed-chain proof.
-#[derive(SchemaWrite, SchemaRead)]
-struct WireProof {
-    trace_commitment: WireCap,
-    quotient_commitment: WireCap,
-    random_commitment: WireCap,
-    trace_local: Vec<WireChallenge>,
-    trace_next: Vec<WireChallenge>,
-    quotient_chunks: Vec<Vec<WireChallenge>>,
-    random: Vec<WireChallenge>,
-    /// Openings of the random codewords the hiding commitment scheme adds.
-    hidden_openings: Vec<Vec<Vec<Vec<WireChallenge>>>>,
-    batch_pow_witness: WireVal,
-    commit_phase_commits: Vec<WireCap>,
-    commit_pow_witnesses: Vec<WireVal>,
-    input_openings: Vec<WireInputOpening>,
-    commit_phase_openings: Vec<WireCommitPhaseStep>,
-    final_poly: Vec<WireChallenge>,
-    query_pow_witness: WireVal,
-    degree_bits: u8,
-    ood_pow_witness: WireVal,
-}
-
-/// The rows of one commitment that the queries open, with their Merkle proof.
-#[derive(SchemaWrite, SchemaRead)]
-struct WireInputOpening {
-    opened_values: Vec<Vec<Vec<WireVal>>>,
-    salts: Vec<Vec<Vec<WireVal>>>,
-    siblings: Vec<WireDigest>,
-}
-
-/// What the queries open of one FRI folding round, with their Merkle proof.
-#[derive(SchemaWrite, SchemaRead)]
-struct WireCommitPhaseStep {
-    sibling_values: Vec<Vec<WireChallenge>>,
-    salts: Vec<Vec<Vec<WireVal>>>,
-    siblings: Vec<WireDigest>,
-}
+use super::config::{Challenge, SeedChainStarkProof, Val};
 
 /// Why a proof could not be encoded.
 #[derive(Debug)]
@@ -130,17 +77,25 @@ fn to_wire(proof: &SeedChainStarkProof) -> Option<WireProof> {
     }
 
     Some(WireProof {
-        trace_commitment: cap_to_wire(&commitments.trace),
-        quotient_commitment: cap_to_wire(&commitments.quotient_chunks),
-        random_commitment: cap_to_wire(commitments.random.as_ref()?),
-        trace_local: map(&opened_values.trace_local, challenge_to_wire),
-        trace_next: map(opened_values.trace_next.as_ref()?, challenge_to_wire),
-        quotient_chunks: map2(&opened_values.quotient_chunks, challenge_to_wire),
-        random: map(opened_values.random.as_ref()?, challenge_to_wire),
-        hidden_openings: map(hidden_openings, |round| map3(round, challenge_to_wire)),
-        batch_pow_witness: val_to_wire(&fri.batch_pow_witness),
-        commit_phase_commits: map(&fri.commit_phase_commits, cap_to_wire),
-        commit_pow_witnesses: map(&fri.commit_pow_witnesses, val_to_wire),
+        head: WireHead {
+            trace_commitment: cap_to_wire(&commitments.trace),
+            quotient_commitment: cap_to_wire(&commitments.quotient_chunks),
+            random_commitment: cap_to_wire(commitments.random.as_ref()?),
+            trace_local: map(&opened_values.trace_local, challenge_to_wire),
+            trace_next: map(opened_values.trace_next.as_ref()?, challenge_to_wire),
+            quotient_chunks: map2(&opened_values.quotient_chunks, challenge_to_wire),
+            random: map(opened_values.random.as_ref()?, challenge_to_wire),
+            hidden_openings: map(hidden_openings, |round| map3(round, challenge_to_wire)),
+            batch_pow_witness: val_to_wire(&fri.batch_pow_witness),
+            commit_phase_commits: map(&fri.commit_phase_commits, cap_to_wire),
+            commit_pow_witnesses: map(&fri.commit_pow_witnesses, val_to_wire),
+        },
+        tail: WireTail {
+            final_poly: map(&fri.final_poly, challenge_to_wire),
+            query_pow_witness: val_to_wire(&fri.query_pow_witness),
+            degree_bits: u8::try_from(*degree_bits).ok()?,
+            ood_pow_witness: val_to_wire(ood_pow_witness),
+        },
         input_openings: map(&fri.input_openings, |opening| {
             let (salts, paths) = &opening.opening_proof;
             WireInputOpening {
@@ -157,10 +112,6 @@ fn to_wire(proof: &SeedChainStarkProof) -> Option<WireProof> {
                 siblings: paths.sibling_hashes.clone(),
             }
         }),
-        final_poly: map(&fri.final_poly, challenge_to_wire),
-        query_pow_witness: val_to_wire(&fri.query_pow_witness),
-        degree_bits: u8::try_from(*degree_bits).ok()?,
-        ood_pow_witness: val_to_wire(ood_pow_witness),
     })
 }
 
@@ -192,11 +143,17 @@ fn map3<A, B>(items: &[Vec<Vec<A>>], f: impl Fn(&A) -> B + Copy) -> Vec<Vec<Vec<
 // ─── Wire to proof ───────────────────────────────────────────────────────────
 
 fn from_wire(wire: WireProof) -> Option<SeedChainStarkProof> {
+    let WireProof {
+        head,
+        tail,
+        input_openings,
+        commit_phase_openings,
+    } = wire;
     let fri = FriProof {
-        batch_pow_witness: val_from_wire(&wire.batch_pow_witness)?,
-        commit_phase_commits: try_map(&wire.commit_phase_commits, cap_from_wire)?,
-        commit_pow_witnesses: try_map(&wire.commit_pow_witnesses, val_from_wire)?,
-        input_openings: try_map(&wire.input_openings, |opening| {
+        batch_pow_witness: val_from_wire(&head.batch_pow_witness)?,
+        commit_phase_commits: try_map(&head.commit_phase_commits, cap_from_wire)?,
+        commit_pow_witnesses: try_map(&head.commit_pow_witnesses, val_from_wire)?,
+        input_openings: try_map(&input_openings, |opening| {
             Some(BatchMultiOpening {
                 opened_values: try_map3(&opening.opened_values, val_from_wire)?,
                 opening_proof: (
@@ -207,7 +164,7 @@ fn from_wire(wire: WireProof) -> Option<SeedChainStarkProof> {
                 ),
             })
         })?,
-        commit_phase_openings: try_map(&wire.commit_phase_openings, |step| {
+        commit_phase_openings: try_map(&commit_phase_openings, |step| {
             Some(CommitPhaseMultiStep {
                 sibling_values: try_map2(&step.sibling_values, challenge_from_wire)?,
                 opening_proof: (
@@ -218,31 +175,31 @@ fn from_wire(wire: WireProof) -> Option<SeedChainStarkProof> {
                 ),
             })
         })?,
-        final_poly: try_map(&wire.final_poly, challenge_from_wire)?,
-        query_pow_witness: val_from_wire(&wire.query_pow_witness)?,
+        final_poly: try_map(&tail.final_poly, challenge_from_wire)?,
+        query_pow_witness: val_from_wire(&tail.query_pow_witness)?,
     };
 
     Some(SeedChainStarkProof {
         commitments: Commitments {
-            trace: cap_from_wire(&wire.trace_commitment)?,
-            quotient_chunks: cap_from_wire(&wire.quotient_commitment)?,
-            random: Some(cap_from_wire(&wire.random_commitment)?),
+            trace: cap_from_wire(&head.trace_commitment)?,
+            quotient_chunks: cap_from_wire(&head.quotient_commitment)?,
+            random: Some(cap_from_wire(&head.random_commitment)?),
         },
         opened_values: OpenedValues {
-            trace_local: try_map(&wire.trace_local, challenge_from_wire)?,
-            trace_next: Some(try_map(&wire.trace_next, challenge_from_wire)?),
+            trace_local: try_map(&head.trace_local, challenge_from_wire)?,
+            trace_next: Some(try_map(&head.trace_next, challenge_from_wire)?),
             preprocessed: None,
-            quotient_chunks: try_map2(&wire.quotient_chunks, challenge_from_wire)?,
-            random: Some(try_map(&wire.random, challenge_from_wire)?),
+            quotient_chunks: try_map2(&head.quotient_chunks, challenge_from_wire)?,
+            random: Some(try_map(&head.random, challenge_from_wire)?),
         },
         opening_proof: (
-            try_map(&wire.hidden_openings, |round| {
+            try_map(&head.hidden_openings, |round| {
                 try_map3(round, challenge_from_wire)
             })?,
             fri,
         ),
-        degree_bits: usize::from(wire.degree_bits),
-        ood_pow_witness: val_from_wire(&wire.ood_pow_witness)?,
+        degree_bits: usize::from(tail.degree_bits),
+        ood_pow_witness: val_from_wire(&tail.ood_pow_witness)?,
     })
 }
 
@@ -287,6 +244,7 @@ fn try_map3<A, B>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stark::config::DIGEST_BYTES;
     use crate::stark::proof::prove_seed_chain;
     use p3_field::PrimeField32;
 
@@ -315,12 +273,12 @@ mod tests {
 
         // The value zero, written as the modulus: the same element, another encoding.
         let tampered = [
-            reencode(&bytes, |wire| wire.ood_pow_witness = modulus),
-            reencode(&bytes, |wire| wire.trace_local[0][3] = u32::MAX),
+            reencode(&bytes, |wire| wire.tail.ood_pow_witness = modulus),
+            reencode(&bytes, |wire| wire.head.trace_local[0][3] = u32::MAX),
             reencode(&bytes, |wire| {
                 wire.input_openings[0].opened_values[0][0][0] = modulus
             }),
-            reencode(&bytes, |wire| wire.final_poly[0][0] = modulus),
+            reencode(&bytes, |wire| wire.tail.final_poly[0][0] = modulus),
         ];
         for bytes in tampered {
             assert!(deserialize_seed_chain_proof(&bytes).is_none());
@@ -333,7 +291,7 @@ mod tests {
 
         for len in [0, 3] {
             let tampered = reencode(&bytes, |wire| {
-                wire.trace_commitment = vec![[0; DIGEST_BYTES]; len]
+                wire.head.trace_commitment = vec![[0; DIGEST_BYTES]; len]
             });
             assert!(deserialize_seed_chain_proof(&tampered).is_none());
         }

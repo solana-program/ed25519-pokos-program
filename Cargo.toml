@@ -24,7 +24,7 @@ check-cfg = ['cfg(target_os, values("solana"))', 'cfg(target_arch, values("bpf")
 # Workspace crates
 solana-ed25519-pokos-interface = { path = "interface", version = "0.1.0", default-features = false }
 
-# The AIR is shared by the prover and the verifier.
+# The AIR and the wire format of a proof are shared by the prover and the verifier.
 solana-ed25519-pokos-air = { path = "air", version = "0.1.0" }
 
 # Prover

@@ -8,8 +8,8 @@
 //!    otherwise another party can initialize the account first.
 //! 2. The client writes the proof with [`WriteProof`], a chunk of at most [`MAX_CHUNK_LEN`]
 //!    bytes per transaction, front to back: a chunk begins where the written part ends.  The
-//!    proof is in the upload layout of the verifier, which puts what the first steps read, the
-//!    head and the tail, before the openings.
+//!    proof is as the prover encodes it, with what the first steps read, the head and the
+//!    tail, before the openings.
 //! 3. The client sends [`Verify`] for steps `0` to `VERIFY_STEPS - 1`, in order, one per
 //!    transaction.  Each transaction should request the compute budget and the heap that
 //!    [`STEP_COMPUTE_UNIT_LIMIT`] and [`STEP_HEAP_BYTES`] name.  The first steps read the
@@ -334,7 +334,7 @@ mod builders {
     pub struct UploadPlan {
         /// The leading steps that need only the first `claims_len` bytes of the proof.
         pub claims_steps: usize,
-        /// The bytes those steps need: the head and the tail of the upload layout.
+        /// The bytes those steps need: the head and the tail of the proof.
         pub claims_len: usize,
     }
 

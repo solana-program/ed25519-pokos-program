@@ -13,9 +13,8 @@
 //! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
 //!
 //! The units up to the AIR constraints read the head and the tail of the proof, which are its
-//! first bytes in the upload layout, and nothing else, so a client can run them while it
-//! uploads the openings.  Units are packed into steps, one transaction each, by
-//! `UNITS_PER_STEP`.
+//! first bytes, and nothing else, so a client can run them while it uploads the openings.
+//! Units are packed into steps, one transaction each, by `UNITS_PER_STEP`.
 //!
 //! The openings follow the order of `p3_fri::verifier::verify_fri`, which they split.  The first
 //! unit is the only one that touches the transcript: the later units take its challenges from
@@ -81,8 +80,8 @@ const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == solana_ed25519_pokos_air
 pub const AIR_STEPS: usize = AIR_PLAN.len();
 /// The units of work, in the order they run: the steps that replay the transcript, the
 /// periodic columns, the AIR constraints, and then the openings.  The first three kinds read
-/// the claims of the proof alone, which are its first bytes in the upload layout, so they
-/// can run while the openings are still being uploaded.
+/// the claims of the proof alone, which are its first bytes, so they can run while the
+/// openings are still being uploaded.
 const UNITS: usize = PLAN_STEPS + PERIODIC_STEPS + AIR_STEPS + QUERY_STEPS + INPUT_BATCHES + ROUNDS;
 const PERIODIC_FIRST: usize = PLAN_STEPS;
 const AIR_FIRST: usize = PERIODIC_FIRST + PERIODIC_STEPS;
@@ -124,7 +123,7 @@ const fn step_of(unit: usize) -> usize {
 }
 
 /// The leading steps that read the claims of the proof alone, which are the first
-/// `proof::claims_len` bytes of the upload layout.  The steps from here on need the whole proof.
+/// `proof::claims_len` bytes of the proof.  The steps from here on need the whole proof.
 pub const CLAIMS_STEPS: usize = step_of(OPENING_FIRST);
 const _: () = assert!(
     step_of(OPENING_FIRST - 1) < CLAIMS_STEPS,

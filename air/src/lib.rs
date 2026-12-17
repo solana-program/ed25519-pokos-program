@@ -4,6 +4,8 @@
 //! This `no_std` crate holds everything a verifier needs of the AIR: the column layout
 //! ([`columns`], [`scalar_mul`]), the constraints ([`eval`]), and the public values of a
 //! statement.  The prover crate builds the trace and the periodic columns on top of it.
+//! It also holds what the prover and the verifier must agree on besides the AIR: the
+//! settings of the proof system ([`settings`]) and the byte format of a proof ([`wire`]).
 //!
 //! ## Trace layout (`AIR_WIDTH` columns)
 //!
@@ -61,6 +63,7 @@ pub mod scalar_mul;
 pub mod scalar_mul_constraints;
 pub mod settings;
 pub mod sha512;
+pub mod wire;
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
