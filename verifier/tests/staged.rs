@@ -77,3 +77,38 @@ fn a_wrong_accumulator_fails_the_final_comparison() {
         Err(staged::Error::Rejected)
     );
 }
+
+#[test]
+fn a_tampered_row_fails_the_merkle_check_of_its_round() {
+    use p3_field::PrimeCharacteristicRing;
+    use solana_ed25519_pokos_verifier::config::Challenge;
+
+    let f = common::fixture();
+    let mut scratch = vec![0u8; scratch::LEN];
+    let run = |scratch: &mut Vec<u8>, step| {
+        staged::run(
+            &f.commit_of_seed,
+            &f.public_key,
+            &f.context,
+            &f.proof,
+            scratch,
+            step,
+        )
+    };
+    // The last step checks the Merkle multi-proof of the last round of folding alone.
+    let last = STEPS - 1;
+    for step in 0..last {
+        run(&mut scratch, step).unwrap();
+    }
+    let round = staged::ROUNDS - 1;
+    let (group_index, row) = scratch::read_row(&scratch, 0, round, 1).unwrap();
+    scratch::write_row(
+        &mut scratch,
+        0,
+        round,
+        group_index,
+        &[row[0] + Challenge::ONE],
+    )
+    .unwrap();
+    assert_eq!(run(&mut scratch, last), Err(staged::Error::Rejected));
+}
