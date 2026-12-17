@@ -100,15 +100,19 @@ impl Slot {
 
 /// Saves a challenge.
 pub fn write_challenge(scratch: &mut [u8], slot: Slot, value: &Challenge) -> Result<(), Error> {
-    let at = slot.offset();
-    put_challenge(scratch.get_mut(at..).ok_or(Error::Scratch)?, value);
+    if scratch.len() < LEN {
+        return Err(Error::Scratch);
+    }
+    put_challenge(&mut scratch[slot.offset()..], value);
     Ok(())
 }
 
 /// Reads a challenge back.
 pub fn read_challenge(scratch: &[u8], slot: Slot) -> Result<Challenge, Error> {
-    let at = slot.offset();
-    get_challenge(scratch.get(at..).ok_or(Error::Scratch)?)
+    if scratch.len() < LEN {
+        return Err(Error::Scratch);
+    }
+    get_challenge(&scratch[slot.offset()..])
 }
 
 /// Saves the folding challenges and the query indices.
@@ -281,4 +285,28 @@ pub fn read_periodics(scratch: &[u8]) -> Result<Vec<RawExt>, Error> {
         .iter()
         .map(|value| RawExt(core::array::from_fn(|i| read_u32(value, 4 * i))))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use p3_field::PrimeCharacteristicRing;
+
+    use super::*;
+
+    #[test]
+    fn a_challenge_needs_the_whole_area() {
+        let mut scratch = alloc::vec![0u8; LEN - 1];
+        assert_eq!(
+            write_challenge(&mut scratch, Slot::Zeta, &Challenge::ONE),
+            Err(Error::Scratch)
+        );
+        assert_eq!(read_challenge(&scratch, Slot::Zeta), Err(Error::Scratch));
+
+        let mut scratch = alloc::vec![0u8; LEN];
+        write_challenge(&mut scratch, Slot::Accumulator, &Challenge::TWO).unwrap();
+        assert_eq!(
+            read_challenge(&scratch, Slot::Accumulator),
+            Ok(Challenge::TWO)
+        );
+    }
 }
