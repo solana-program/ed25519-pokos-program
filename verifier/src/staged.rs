@@ -1,13 +1,13 @@
-//! The verification of the opening argument, in steps.
+//! The verification of a proof, in steps: its opening argument and its AIR constraints.
 //!
-//! A single check of the argument costs several times the compute budget of a transaction,
-//! so it is cut into steps that run in different transactions:
+//! A single verification costs several times the compute budget of a transaction, so it is
+//! cut into steps that run in different transactions:
 //!
 //! | unit | what it does |
 //! |------|--------------|
 //! | first `3` | check the shape of the proof and replay the Fiat-Shamir transcript, which saves its challenges |
-//! | next `1 + 8` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
-//! | next `3` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
+//! | next `PERIODIC_STEPS` | evaluate the periodic columns of the AIR at `zeta`: the weights, then two points of the base-point table in each |
+//! | next `AIR_STEPS` | fold a group of sections of the AIR constraints into the accumulator; the last compares it with the quotient |
 //! | next `QUERY_STEPS` | for two queries each: reduce the opened rows, fold, and compare with the final polynomial |
 //! | next `3` | verify the Merkle multi-proof of one input commitment |
 //! | next `ROUNDS` | verify the Merkle multi-proof of one round of folding |
@@ -71,7 +71,8 @@ pub const PERIODIC_STEPS: usize = 1 + periodic::table_entries() / TABLE_ENTRIES_
 ///
 /// A section is cheap or costly, and a step has the budget of a transaction, so the cheap
 /// sections share a step and the costly ones have a step to themselves.  The groups follow
-/// the measured cost of each section; the tests run every step under the limit.
+/// the measured cost of each section; the tests of the program run every step under the
+/// limit.
 const AIR_PLAN: [(usize, usize); 4] = [(0, 12), (12, 16), (16, 20), (20, 24)];
 const _: () = assert!(AIR_PLAN[AIR_PLAN.len() - 1].1 == solana_ed25519_pokos_air::EVAL_SECTIONS);
 
@@ -91,7 +92,7 @@ const OPENING_FIRST: usize = AIR_FIRST + AIR_STEPS;
 /// How many units each step runs, one after the other.  A unit costs what its own decoding
 /// and work cost, so the cheap neighbours share a step and the others have one to
 /// themselves.  No step mixes units that read the claims alone with units that read the
-/// openings.  The tests run every step under the limit.
+/// openings.  The tests of the program run every step under the limit.
 const UNITS_PER_STEP: [usize; 17] = [
     // The transcript, then the weights of the periodic columns together with the last of it.
     1, 1, 2, //
@@ -146,7 +147,7 @@ pub enum Error {
     Rejected,
     /// The scratch area is too small, or holds what no step writes.
     Scratch,
-    /// The step is not a step of the opening argument.
+    /// The step is not a step of the verification.
     NoSuchStep,
 }
 
